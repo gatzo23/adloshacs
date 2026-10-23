@@ -28,7 +28,8 @@
         "description": "Paired contacts: **{users_count}**\n\nScan this QR code with additional smartphones:\n\n{qr_image}",
         "data": {
           "server_url": "PocketBase Server URL",
-          "bot_name": "Bot / Contact Name"
+          "bot_name": "Bot / Contact Name",
+          "clear_paired_users": "Reset / clear paired contacts"
         }
       }
     }

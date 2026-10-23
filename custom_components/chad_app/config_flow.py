@@ -158,7 +158,18 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         """Initialize options flow."""
-        self.config_entry = config_entry
+        self._config_entry = config_entry
+
+    @property
+    def config_entry(self) -> config_entries.ConfigEntry:
+        """Return the config entry."""
+        try:
+            entry = super().config_entry
+            if entry is not None:
+                return entry
+        except Exception:
+            pass
+        return self._config_entry
 
     async def async_step_init(self, user_input=None):
         """Manage Adlos options and show QR Code."""
@@ -175,6 +186,29 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             if bot_id:
                 new_options[CONF_BOT_ID] = bot_id
 
+            if user_input.get("clear_paired_users"):
+                new_options[CONF_PAIRED_USERS] = {}
+                new_options[CONF_TARGET_CONTACTS] = ""
+
+                # Also clear entry.data if present
+                if CONF_PAIRED_USERS in self.config_entry.data or CONF_TARGET_CONTACTS in self.config_entry.data:
+                    new_data = dict(self.config_entry.data)
+                    new_data[CONF_PAIRED_USERS] = {}
+                    new_data[CONF_TARGET_CONTACTS] = ""
+                    self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+
+                # Remove any existing individual user notify entities from Entity Registry
+                try:
+                    from homeassistant.helpers import entity_registry as er
+                    ent_reg = er.async_get(self.hass)
+                    entries = er.async_entries_for_config_entry(ent_reg, self.config_entry.entry_id)
+                    for ent in entries:
+                        if ent.unique_id.startswith(f"{DOMAIN}_notify_user_"):
+                            ent_reg.async_remove(ent.entity_id)
+                except Exception:
+                    pass
+
+            new_options.pop("clear_paired_users", None)
             return self.async_create_entry(title="", data=new_options)
 
         bot_id = (
@@ -211,6 +245,7 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
         options_schema = vol.Schema({
             vol.Required(CONF_SERVER_URL, default=server_url): str,
             vol.Required(CONF_BOT_NAME, default=bot_name): str,
+            vol.Optional("clear_paired_users", default=False): bool,
         })
 
         return self.async_show_form(

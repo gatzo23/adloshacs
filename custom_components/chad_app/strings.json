@@ -28,7 +28,8 @@
         "description": "Aktuell gekoppelte Kontakte: **{users_count}**\n\nScanne den QR-Code mit weiteren Smartphones:\n\n{qr_image}",
         "data": {
           "server_url": "PocketBase Server-URL",
-          "bot_name": "Name des Bots / Kontakts"
+          "bot_name": "Name des Bots / Kontakts",
+          "clear_paired_users": "Gekoppelte Kontakte zurücksetzen / leeren"
         }
       }
     }
