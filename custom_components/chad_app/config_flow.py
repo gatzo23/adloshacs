@@ -1,5 +1,7 @@
 """Config and Options Flow for Adlos / Chad App integration."""
 
+from __future__ import annotations
+
 import os
 import io
 import time
@@ -112,7 +114,9 @@ class ChadAppConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "home_server": server_url,
         })
 
-        local_url, data_uri = generate_qr_code(self.hass, qr_payload)
+        local_url, data_uri = await self.hass.async_add_executor_job(
+            generate_qr_code, self.hass, qr_payload
+        )
 
         # Create persistent notification in HA
         try:
@@ -234,7 +238,9 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             "url": server_url,
             "home_server": server_url,
         })
-        local_url, _ = generate_qr_code(self.hass, qr_payload)
+        local_url, _ = await self.hass.async_add_executor_job(
+            generate_qr_code, self.hass, qr_payload
+        )
 
         paired_users = self.config_entry.options.get(
             CONF_PAIRED_USERS,

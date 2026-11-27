@@ -1,5 +1,7 @@
 """Adlos notification service & entity platform for Chad App / Adlos."""
 
+from __future__ import annotations
+
 import logging
 import re
 import secrets
@@ -69,15 +71,13 @@ class AdlosChadNotifyEntity(NotifyEntity):
         camera_entity = data.get("camera") or data.get("camera_entity")
         if not camera_entity and data.get("entity_id") and str(data.get("entity_id")).startswith("camera."):
             camera_entity = data.get("entity_id")
+        if camera_entity:
+            camera_entity = str(camera_entity).strip() or None
 
         raw_image = data.get("image") or data.get("url") or data.get("path") or data.get("file_path")
-        image_url = None
-        if camera_entity:
-            image_url = f"/api/camera_proxy/{camera_entity}"
-        elif raw_image:
-            image_url = str(raw_image).strip()
+        image_url = str(raw_image).strip() if raw_image and str(raw_image).strip() else None
 
-        call_data = {
+        call_data: dict = {
             "id": msg_id,
             "message": str(message or ""),
             "data": data,
@@ -95,10 +95,7 @@ class AdlosChadNotifyEntity(NotifyEntity):
             call_data["camera"] = camera_entity
 
         try:
-            if self.hass.services.has_service(DOMAIN, "send_message"):
-                await self.hass.services.async_call(DOMAIN, "send_message", call_data)
-            elif self.hass.services.has_service("adlos", "send_message"):
-                await self.hass.services.async_call("adlos", "send_message", call_data)
+            await self.hass.services.async_call(DOMAIN, "send_message", call_data)
         except Exception as err:
             _LOGGER.error("ADLOS_NOTIFY: Error forwarding to send_message: %s", err)
 
@@ -130,15 +127,13 @@ class AdlosUserNotifyEntity(NotifyEntity):
         camera_entity = data.get("camera") or data.get("camera_entity")
         if not camera_entity and data.get("entity_id") and str(data.get("entity_id")).startswith("camera."):
             camera_entity = data.get("entity_id")
+        if camera_entity:
+            camera_entity = str(camera_entity).strip() or None
 
         raw_image = data.get("image") or data.get("url") or data.get("path") or data.get("file_path")
-        image_url = None
-        if camera_entity:
-            image_url = f"/api/camera_proxy/{camera_entity}"
-        elif raw_image:
-            image_url = str(raw_image).strip()
+        image_url = str(raw_image).strip() if raw_image and str(raw_image).strip() else None
 
-        call_data = {
+        call_data: dict = {
             "id": msg_id,
             "message": str(message or ""),
             "target": self.contact_id,
@@ -154,9 +149,6 @@ class AdlosUserNotifyEntity(NotifyEntity):
             call_data["camera"] = camera_entity
 
         try:
-            if self.hass.services.has_service(DOMAIN, "send_message"):
-                await self.hass.services.async_call(DOMAIN, "send_message", call_data)
-            elif self.hass.services.has_service("adlos", "send_message"):
-                await self.hass.services.async_call("adlos", "send_message", call_data)
+            await self.hass.services.async_call(DOMAIN, "send_message", call_data)
         except Exception as err:
             _LOGGER.error("ADLOS_NOTIFY: Error forwarding to send_message: %s", err)

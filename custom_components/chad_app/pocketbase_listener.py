@@ -1,14 +1,19 @@
 """PocketBase Realtime SSE listener, handshake exchange, and ephemeral relay for Adlos."""
 
+from __future__ import annotations
+
 import asyncio
+from collections import OrderedDict
+from collections.abc import Callable
 import json
 import logging
-import aiohttp
-from typing import Callable, Any
+from typing import Any
 
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
+import aiohttp
+
 from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
 
 from .const import (
     DOMAIN,
@@ -58,22 +63,38 @@ def get_clean_base_url(raw_url: str | None) -> str:
 class PocketBaseListener:
     """Manages SSE Realtime stream and polling fallback to PocketBase messages collection."""
 
+    MAX_PROCESSED_IDS = 1000
+    FAST_POLL_INTERVAL_SECONDS = 15
+    SLOW_POLL_INTERVAL_SECONDS = 240
+    POLL_CHECK_STEP_SECONDS = 15
+
     def __init__(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
         session: aiohttp.ClientSession,
         send_callback: Callable[[str, str, str | None], Any] | None = None,
-    ):
+    ) -> None:
         self.hass = hass
         self.entry = entry
         self.session = session
         self.send_callback = send_callback
 
         self._running = False
-        self._sse_task: asyncio.Task | None = None
-        self._poll_task: asyncio.Task | None = None
-        self._processed_record_ids: set[str] = set()
+        self._sse_connected = False
+        self._has_connected_once = False
+        self._sse_task: asyncio.Task[None] | None = None
+        self._poll_task: asyncio.Task[None] | None = None
+        self._processed_record_ids: OrderedDict[str, None] = OrderedDict()
+
+    def _mark_record_processed(self, record_id: str) -> None:
+        """Records a processed record ID in a bounded FIFO cache without clearing recent IDs."""
+        if not record_id:
+            return
+        self._processed_record_ids[record_id] = None
+        self._processed_record_ids.move_to_end(record_id)
+        while len(self._processed_record_ids) > self.MAX_PROCESSED_IDS:
+            self._processed_record_ids.popitem(last=False)
 
     @property
     def server_url(self) -> str:
@@ -128,17 +149,39 @@ class PocketBaseListener:
         if self._running:
             return
         self._running = True
-        self._sse_task = asyncio.create_task(self._sse_loop(), name="adlos_pb_sse_loop")
-        self._poll_task = asyncio.create_task(self._poll_loop(), name="adlos_pb_poll_loop")
+        self._sse_connected = False
+        self._sse_task = self.entry.async_create_background_task(
+            self.hass,
+            self._sse_loop(),
+            name="adlos_pb_sse_loop",
+        )
+        self._poll_task = self.entry.async_create_background_task(
+            self.hass,
+            self._poll_loop(),
+            name="adlos_pb_poll_loop",
+        )
         _LOGGER.info("ADLOS_PB: Started listener for bot '%s' on %s", self.bot_id, self.server_url)
 
     async def stop(self) -> None:
-        """Stops the background listener tasks."""
+        """Stops the background listener tasks and waits for clean termination."""
         self._running = False
-        if self._sse_task and not self._sse_task.done():
-            self._sse_task.cancel()
-        if self._poll_task and not self._poll_task.done():
-            self._poll_task.cancel()
+        self._sse_connected = False
+
+        tasks_to_await: list[asyncio.Task[Any]] = []
+        if self._sse_task is not None:
+            if not self._sse_task.done():
+                self._sse_task.cancel()
+            tasks_to_await.append(self._sse_task)
+        if self._poll_task is not None:
+            if not self._poll_task.done():
+                self._poll_task.cancel()
+            tasks_to_await.append(self._poll_task)
+
+        if tasks_to_await:
+            await asyncio.gather(*tasks_to_await, return_exceptions=True)
+
+        self._sse_task = None
+        self._poll_task = None
         _LOGGER.info("ADLOS_PB: Stopped listener for bot '%s'", self.bot_id)
 
     async def _sse_loop(self) -> None:
@@ -148,22 +191,29 @@ class PocketBaseListener:
             realtime_url = f"{self.server_url}/api/realtime"
             _LOGGER.debug("ADLOS_PB: Connecting to SSE realtime at %s", realtime_url)
             try:
-                headers = {}
+                headers = {
+                    "Accept": "text/event-stream",
+                    "Cache-Control": "no-cache",
+                }
                 if self.token:
                     headers["Authorization"] = f"Bearer {self.token}"
 
                 async with self.session.get(
                     realtime_url,
                     headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=None, sock_read=60)
+                    timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=360),
                 ) as resp:
                     if resp.status != 200:
-                        _LOGGER.warning("ADLOS_PB: SSE connection failed with HTTP %s", resp.status)
+                        self._sse_connected = False
+                        _LOGGER.warning(
+                            "ADLOS_PB: SSE connection failed with HTTP %s (reconnecting in %ss)",
+                            resp.status,
+                            backoff,
+                        )
                         await asyncio.sleep(backoff)
-                        backoff = min(backoff * 2, 30)
+                        backoff = min(backoff * 2, 60)
                         continue
 
-                    backoff = 2
                     client_id = None
                     event_type = "message"
 
@@ -171,36 +221,70 @@ class PocketBaseListener:
                     while self._running:
                         line_bytes = await resp.content.readline()
                         if not line_bytes:
+                            self._sse_connected = False
+                            _LOGGER.debug("ADLOS_PB: SSE stream closed by server, reconnecting")
                             break
-                        line = line_bytes.decode("utf-8", errors="replace").strip()
+
+                        line = line_bytes.decode("utf-8", errors="replace").rstrip("\r\n")
+
+                        # Empty line marks end of SSE event frame -> reset event_type
                         if not line:
+                            event_type = "message"
+                            continue
+
+                        # SSE comment / keepalive heartbeat line
+                        if line.startswith(":"):
                             continue
 
                         if line.startswith("event:"):
-                            event_type = line[6:].strip()
+                            event_type = line[6:].strip() or "message"
                         elif line.startswith("data:"):
+                            current_event_type = event_type
+                            event_type = "message"
                             data_str = line[5:].strip()
                             try:
                                 data = json.loads(data_str)
                             except Exception:
                                 continue
 
+                            if not isinstance(data, dict):
+                                continue
+
                             # 1. PocketBase PB_CONNECT handshake
-                            if event_type == "PB_CONNECT":
+                            if current_event_type == "PB_CONNECT":
                                 client_id = data.get("clientId")
                                 _LOGGER.debug("ADLOS_PB: Received PB_CONNECT with clientId: %s", client_id)
                                 if client_id:
-                                    await self._subscribe_to_messages(client_id)
+                                    subscribed = await self._subscribe_to_messages(client_id)
+                                    self._sse_connected = subscribed
+                                    if subscribed:
+                                        backoff = 2
                             else:
                                 # Regular record event
                                 await self._handle_incoming_event(data)
 
+                    self._sse_connected = False
+                    if self._running:
+                        await asyncio.sleep(backoff)
+                        backoff = min(backoff * 2, 60)
+
             except asyncio.CancelledError:
+                self._sse_connected = False
                 break
             except Exception as err:
-                _LOGGER.debug("ADLOS_PB: SSE stream error: %s (reconnecting in %ss)", err, backoff)
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30)
+                self._sse_connected = False
+                if not self._running:
+                    break
+                _LOGGER.warning(
+                    "ADLOS_PB: SSE stream error: %s (reconnecting in %ss)",
+                    err,
+                    backoff,
+                )
+                try:
+                    await asyncio.sleep(backoff)
+                except asyncio.CancelledError:
+                    break
+                backoff = min(backoff * 2, 60)
 
     async def _subscribe_to_messages(self, client_id: str) -> bool:
         """Subscribes to messages collection in PocketBase using client_id."""
@@ -210,20 +294,45 @@ class PocketBaseListener:
             "subscriptions": ["messages"],
         }
         try:
-            async with self.session.post(url, json=payload, headers=self._get_headers(), timeout=10) as resp:
+            async with self.session.post(
+                url,
+                json=payload,
+                headers=self._get_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status in (200, 204):
-                    _LOGGER.info("ADLOS_PB: Successfully subscribed clientId %s to 'messages'", client_id)
+                    if not self._has_connected_once:
+                        self._has_connected_once = True
+                        _LOGGER.info(
+                            "ADLOS_PB: Successfully subscribed clientId %s to 'messages'",
+                            client_id,
+                        )
+                    else:
+                        _LOGGER.debug(
+                            "ADLOS_PB: Re-subscribed clientId %s to 'messages'",
+                            client_id,
+                        )
                     return True
                 resp_text = await resp.text()
-                _LOGGER.warning("ADLOS_PB: Failed to subscribe clientId %s: HTTP %s - %s", client_id, resp.status, resp_text)
+                _LOGGER.warning(
+                    "ADLOS_PB: Failed to subscribe clientId %s: HTTP %s - %s",
+                    client_id,
+                    resp.status,
+                    resp_text,
+                )
+        except asyncio.CancelledError:
+            raise
         except Exception as err:
-            _LOGGER.error("ADLOS_PB: Exception subscribing to realtime messages: %s", err)
+            _LOGGER.warning("ADLOS_PB: Exception subscribing to realtime messages: %s", err)
         return False
 
     async def _poll_loop(self) -> None:
-        """Periodic polling fallback (every 15s) to guarantee no messages are missed."""
-        # Initial delay before starting poll
-        await asyncio.sleep(5)
+        """Adaptive polling fallback: slow (240s) while SSE is healthy, fast (15s) when disconnected."""
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            return
+
         while self._running:
             try:
                 await self._poll_records()
@@ -232,8 +341,19 @@ class PocketBaseListener:
             except Exception as err:
                 _LOGGER.debug("ADLOS_PB: Polling fallback exception: %s", err)
 
+            elapsed = 0
             try:
-                await asyncio.sleep(15)
+                while self._running:
+                    target_interval = (
+                        self.SLOW_POLL_INTERVAL_SECONDS
+                        if self._sse_connected
+                        else self.FAST_POLL_INTERVAL_SECONDS
+                    )
+                    if elapsed >= target_interval:
+                        break
+                    sleep_chunk = min(self.POLL_CHECK_STEP_SECONDS, target_interval - elapsed)
+                    await asyncio.sleep(sleep_chunk)
+                    elapsed += sleep_chunk
             except asyncio.CancelledError:
                 break
 
@@ -241,13 +361,19 @@ class PocketBaseListener:
         """Queries recent messages from PocketBase to handle any uncollected messages."""
         records_url = f"{self.server_url}/api/collections/messages/records?perPage=30&sort=-created"
         try:
-            async with self.session.get(records_url, headers=self._get_headers(), timeout=10) as resp:
+            async with self.session.get(
+                records_url,
+                headers=self._get_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status != 200:
                     return
                 data = await resp.json()
                 items = data.get("items", [])
                 for record in items:
                     await self._process_record(record)
+        except asyncio.CancelledError:
+            raise
         except Exception as err:
             _LOGGER.debug("ADLOS_PB: Poll request failed: %s", err)
 
@@ -277,9 +403,7 @@ class PocketBaseListener:
         if msg_type == "handshake":
             handled = await self._handle_handshake(record_id, room, raw_text)
             if handled:
-                self._processed_record_ids.add(record_id)
-                if len(self._processed_record_ids) > 1000:
-                    self._processed_record_ids.clear()
+                self._mark_record_processed(record_id)
             return
 
         # Case B: Chat message from a paired user
@@ -293,9 +417,7 @@ class PocketBaseListener:
                 break
 
         if matched_user:
-            self._processed_record_ids.add(record_id)
-            if len(self._processed_record_ids) > 1000:
-                self._processed_record_ids.clear()
+            self._mark_record_processed(record_id)
             await self._handle_user_message(record_id, matched_user, room, sender, raw_text, record)
 
     async def _handle_handshake(self, record_id: str, room: str, raw_text: str) -> bool:
@@ -365,7 +487,11 @@ class PocketBaseListener:
         # 5. Send welcome message to user in Adlos Chat
         if self.send_callback:
             welcome_text = f"Hallo {sender_name}! Home Assistant ist jetzt erfolgreich mit deiner Adlos-App gekoppelt. 🚀"
-            asyncio.create_task(self.send_callback(room, welcome_text, room_key))
+            self.entry.async_create_background_task(
+                self.hass,
+                self.send_callback(room, welcome_text, room_key),
+                name="adlos_pb_welcome_message",
+            )
 
         return True
 
@@ -448,11 +574,17 @@ class PocketBaseListener:
         """Ephemeral relay: Deletes message/handshake record from PocketBase."""
         url = f"{self.server_url}/api/collections/messages/records/{record_id}"
         try:
-            async with self.session.delete(url, headers=self._get_headers(), timeout=10) as resp:
+            async with self.session.delete(
+                url,
+                headers=self._get_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status in (200, 204):
                     _LOGGER.debug("ADLOS_PB: Ephemeral deleted record %s from PocketBase", record_id)
                     return True
                 _LOGGER.warning("ADLOS_PB: Failed to delete record %s (HTTP %s)", record_id, resp.status)
+        except asyncio.CancelledError:
+            raise
         except Exception as err:
             _LOGGER.debug("ADLOS_PB: Exception deleting record %s: %s", record_id, err)
         return False

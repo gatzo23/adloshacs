@@ -1,21 +1,24 @@
 """Chad App / Adlos Home Assistant Integration with native Adlos protocol, E2EE, and bidirectional chat."""
 
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import mimetypes
 import os
 import re
-import json
 import time
-import logging
-import asyncio
-import secrets
-import aiohttp
 from typing import Any
 
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.components import persistent_notification
+import aiohttp
 import voluptuous as vol
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     DOMAIN,
@@ -40,6 +43,38 @@ from .crypto import (
 from .pocketbase_listener import PocketBaseListener, get_clean_base_url
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _read_file_bytes(file_path: str) -> bytes:
+    """Synchronously reads bytes from a local file (must be executed in executor)."""
+    with open(file_path, "rb") as f:
+        return f.read()
+
+
+def _save_pairing_qr_code(www_dir: str, pairing_payload: str) -> str:
+    """Synchronously renders and saves the pairing QR PNG (must be executed in executor)."""
+    import qrcode
+
+    img = qrcode.make(pairing_payload)
+    os.makedirs(www_dir, exist_ok=True)
+    img_path = os.path.join(www_dir, "adlos_qr.png")
+    img.save(img_path)
+    return img_path
+
+
+def _resolve_local_file_path(hass: HomeAssistant, raw_path: str | None) -> str | None:
+    """Resolves a local filesystem path or Home Assistant /local/... path."""
+    if not raw_path:
+        return None
+    cleaned = str(raw_path).strip()
+    if not cleaned:
+        return None
+    if cleaned == "/local" or cleaned.startswith("/local/"):
+        rel_part = cleaned[len("/local"):].split("?", 1)[0].split("#", 1)[0].lstrip("/")
+        if not rel_part:
+            return None
+        return hass.config.path("www", rel_part)
+    return cleaned
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -122,7 +157,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         }
 
         try:
-            async with session.post(records_url, json=payload, headers=headers, timeout=10) as resp:
+            async with session.post(
+                records_url,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 resp_text = await resp.text()
                 if resp.status in (200, 201, 204):
                     _LOGGER.info("ADLOS: Message sent successfully (HTTP %s) to room %s", resp.status, target_room)
@@ -132,31 +172,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.error("ADLOS: Exception sending message to room %s: %s", target_room, err)
         return False
 
-    async def _async_send_file_to_room(
+    async def _async_send_bytes_to_room(
         target_room: str,
         text: str,
-        file_path: str,
+        raw_bytes: bytes,
+        filename: str = "snapshot.jpg",
+        content_type: str = "image/jpeg",
         custom_key: str | None = None,
         extra_fields: dict | None = None,
     ) -> bool:
-        """Sends an encrypted image/file to PocketBase via multipart form data."""
+        """Sends raw image/file bytes encrypted (or plaintext fallback) to PocketBase in RAM."""
         records_url = f"{server_url}/api/collections/messages/records"
-        headers = {}
+        headers: dict[str, str] = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
         key_bytes = _resolve_user_key_for_room(target_room, custom_key)
-
-        try:
-            with open(file_path, "rb") as f:
-                raw_bytes = f.read()
-        except Exception as err:
-            _LOGGER.error("ADLOS: Could not read file '%s': %s", file_path, err)
-            return False
-
         encrypted_file_bytes = encrypt_bytes(raw_bytes, key_bytes) if key_bytes else raw_bytes
         encrypted_text = encrypt_text(text, key_bytes) if (text and key_bytes) else (text or "")
-        filename = os.path.basename(file_path)
 
         form_data = aiohttp.FormData()
         form_data.add_field("text", encrypted_text)
@@ -166,12 +199,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         form_data.add_field(
             "file",
             encrypted_file_bytes,
-            filename=filename,
-            content_type="application/octet-stream" if key_bytes else "image/jpeg",
+            filename=filename or "snapshot.jpg",
+            content_type="application/octet-stream" if key_bytes else (content_type or "image/jpeg"),
         )
 
         try:
-            async with session.post(records_url, data=form_data, headers=headers, timeout=20) as resp:
+            async with session.post(
+                records_url,
+                data=form_data,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
                 resp_text = await resp.text()
                 if resp.status in (200, 201, 204):
                     _LOGGER.info("ADLOS: File sent successfully (HTTP %s) to room %s", resp.status, target_room)
@@ -180,6 +218,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as err:
             _LOGGER.error("ADLOS: Exception sending file to room %s: %s", target_room, err)
         return False
+
+    async def _async_send_file_to_room(
+        target_room: str,
+        text: str,
+        file_path: str,
+        custom_key: str | None = None,
+        extra_fields: dict | None = None,
+    ) -> bool:
+        """Reads a local file via executor and sends it encrypted to PocketBase."""
+        resolved_path = _resolve_local_file_path(hass, file_path)
+        if not resolved_path or not await hass.async_add_executor_job(os.path.exists, resolved_path):
+            _LOGGER.error("ADLOS: File does not exist: '%s'", file_path)
+            return False
+
+        try:
+            raw_bytes = await hass.async_add_executor_job(_read_file_bytes, resolved_path)
+        except Exception as err:
+            _LOGGER.error("ADLOS: Could not read file '%s': %s", resolved_path, err)
+            return False
+
+        filename = os.path.basename(resolved_path) or "image.jpg"
+        guessed_type, _ = mimetypes.guess_type(filename)
+        return await _async_send_bytes_to_room(
+            target_room=target_room,
+            text=text,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            content_type=guessed_type or "image/jpeg",
+            custom_key=custom_key,
+            extra_fields=extra_fields,
+        )
 
     def _parse_recipients(raw_input: Any) -> list[str]:
         """Parses various recipient formats into a list of strings."""
@@ -281,7 +350,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         custom_key = data.get("encryption_key") or extra_data.get("encryption_key")
         return target_rooms, text, file_path, custom_key
 
-    async def send_message(call: ServiceCall):
+    async def send_message(call: ServiceCall) -> None:
         """Service to send message or photo to one or multiple recipients."""
         target_rooms, text, file_path, custom_key = _extract_params(call)
 
@@ -297,23 +366,56 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         if not camera_entity and call_data.get("entity_id") and str(call_data.get("entity_id")).startswith("camera."):
             camera_entity = call_data.get("entity_id")
+        if camera_entity:
+            camera_entity = str(camera_entity).strip() or None
 
-        if camera_entity and not file_path:
+        # Support legacy /api/camera_proxy/camera.xyz references in image/path
+        if file_path and file_path.startswith("/api/camera_proxy/"):
+            proxy_entity = file_path[len("/api/camera_proxy/"):].split("?", 1)[0].strip()
+            if not camera_entity and proxy_entity:
+                camera_entity = proxy_entity
+            file_path = None
+
+        resolved_file_path = _resolve_local_file_path(hass, file_path)
+
+        snapshot_bytes: bytes | None = None
+        snapshot_filename = "snapshot.jpg"
+        snapshot_content_type = "image/jpeg"
+
+        if camera_entity and not resolved_file_path:
             try:
                 from homeassistant.components.camera import async_get_image
+
                 image_data = await async_get_image(hass, camera_entity)
                 if image_data and image_data.content:
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-                        tf.write(image_data.content)
-                        file_path = tf.name
+                    snapshot_bytes = image_data.content
+                    snapshot_content_type = getattr(image_data, "content_type", None) or "image/jpeg"
+                    ext = ".png" if "png" in snapshot_content_type.lower() else ".jpg"
+                    snapshot_filename = f"{camera_entity.replace('.', '_')}{ext}"
             except Exception as err:
                 _LOGGER.error("ADLOS: Failed to take camera snapshot for '%s': %s", camera_entity, err)
 
+        local_file_exists = False
+        if resolved_file_path and snapshot_bytes is None:
+            local_file_exists = await hass.async_add_executor_job(os.path.exists, resolved_file_path)
+            if not local_file_exists:
+                _LOGGER.warning("ADLOS: Image path '%s' does not exist, sending text only", resolved_file_path)
+
         tasks = []
         for room in target_rooms:
-            if file_path and os.path.exists(file_path):
-                tasks.append(_async_send_file_to_room(room, text, file_path, custom_key))
+            if snapshot_bytes is not None:
+                tasks.append(
+                    _async_send_bytes_to_room(
+                        room,
+                        text,
+                        snapshot_bytes,
+                        filename=snapshot_filename,
+                        content_type=snapshot_content_type,
+                        custom_key=custom_key,
+                    )
+                )
+            elif resolved_file_path and local_file_exists:
+                tasks.append(_async_send_file_to_room(room, text, resolved_file_path, custom_key))
             else:
                 tasks.append(_async_send_text_to_room(room, text, custom_key))
 
@@ -380,15 +482,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Required("contact_id"): cv.string,
     }, extra=vol.ALLOW_EXTRA)
 
-    # Register services under chad_app and adlos aliases
-    for domain_name in [DOMAIN, "adlos", "adloshacs"]:
-        try:
-            hass.services.async_register(domain_name, "send_message", send_message, schema=send_message_schema)
-            hass.services.async_register(domain_name, "send_photo", send_photo, schema=send_message_schema)
-            hass.services.async_register(domain_name, "register_user", register_user, schema=register_user_schema)
-            hass.services.async_register(domain_name, "unregister_user", unregister_user, schema=unregister_user_schema)
-        except Exception:
-            pass
+    # Register services exclusively under integration DOMAIN (chad_app)
+    hass.services.async_register(DOMAIN, "send_message", send_message, schema=send_message_schema)
+    hass.services.async_register(DOMAIN, "send_photo", send_photo, schema=send_message_schema)
+    hass.services.async_register(DOMAIN, "register_user", register_user, schema=register_user_schema)
+    hass.services.async_register(DOMAIN, "unregister_user", unregister_user, schema=unregister_user_schema)
 
     # Start PocketBase background listener
     listener = PocketBaseListener(
@@ -403,9 +501,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Forward platform setups (notify & image QR code entity)
     await hass.config_entries.async_forward_entry_setups(entry, ["notify", "image"])
 
-    # Create Pairing QR Code Notification in Home Assistant
+    # Create Pairing QR Code Notification in Home Assistant (via executor to avoid blocking event loop)
     try:
-        import qrcode
         pairing_payload = json.dumps({
             "action": "adlos_bot",
             "id": bot_id,
@@ -413,11 +510,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "url": server_url,
             "home_server": server_url,
         })
-        img = qrcode.make(pairing_payload)
         www_dir = hass.config.path("www")
-        os.makedirs(www_dir, exist_ok=True)
-        img_path = os.path.join(www_dir, "adlos_qr.png")
-        img.save(img_path)
+        await hass.async_add_executor_job(_save_pairing_qr_code, www_dir, pairing_payload)
 
         notification_msg = (
             f"### 📱 Adlos App Kopplung\n\n"
@@ -459,11 +553,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN].pop(entry.entry_id, None)
     if not hass.data[DOMAIN]:
-        for s in ["send_message", "send_photo", "register_user", "unregister_user"]:
-            for d in [DOMAIN, "adlos", "adloshacs"]:
-                try:
-                    hass.services.async_remove(d, s)
-                except Exception:
-                    pass
+        for service_name in ("send_message", "send_photo", "register_user", "unregister_user"):
+            if hass.services.has_service(DOMAIN, service_name):
+                hass.services.async_remove(DOMAIN, service_name)
 
     return unload_ok
