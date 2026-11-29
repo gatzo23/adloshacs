@@ -8,6 +8,7 @@ from collections.abc import Callable
 import json
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -18,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     DOMAIN,
     DEFAULT_SERVER_URL,
+    LEGACY_SERVER_HOSTS,
     DEFAULT_BOT_NAME,
     CONF_SERVER_URL,
     CONF_BOT_NAME,
@@ -57,7 +59,15 @@ def get_clean_base_url(raw_url: str | None) -> str:
         if url.endswith(suffix):
             url = url[:-len(suffix)].rstrip("/")
             break
-    return url or DEFAULT_SERVER_URL
+
+    if not url:
+        return DEFAULT_SERVER_URL
+
+    hostname = (urlsplit(url).hostname or "").lower()
+    if hostname in LEGACY_SERVER_HOSTS:
+        return DEFAULT_SERVER_URL
+
+    return url
 
 
 class PocketBaseListener:

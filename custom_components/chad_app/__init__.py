@@ -81,6 +81,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Chad App / Adlos from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
+    # Migrate legacy server URLs (e.g. https://pocket.nextbee.org -> https://pb.adlos.de)
+    new_data = dict(entry.data)
+    data_changed = False
+    for key in (CONF_SERVER_URL, CONF_URL):
+        if key in new_data and new_data[key]:
+            cleaned_val = get_clean_base_url(str(new_data[key]))
+            if new_data[key] != cleaned_val:
+                new_data[key] = cleaned_val
+                data_changed = True
+
+    new_options = dict(entry.options)
+    options_changed = False
+    for key in (CONF_SERVER_URL, CONF_URL):
+        if key in new_options and new_options[key]:
+            cleaned_val = get_clean_base_url(str(new_options[key]))
+            if new_options[key] != cleaned_val:
+                new_options[key] = cleaned_val
+                options_changed = True
+
+    if data_changed or options_changed:
+        _LOGGER.info(
+            "ADLOS: Migrated PocketBase server URL in config entry to %s",
+            new_options.get(CONF_SERVER_URL) or new_data.get(CONF_SERVER_URL) or DEFAULT_SERVER_URL,
+        )
+        hass.config_entries.async_update_entry(
+            entry,
+            data=new_data if data_changed else entry.data,
+            options=new_options if options_changed else entry.options,
+        )
+
     server_url = get_clean_base_url(
         entry.options.get(CONF_SERVER_URL)
         or entry.data.get(CONF_SERVER_URL)

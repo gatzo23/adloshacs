@@ -183,7 +183,15 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
 
             new_options = dict(self.config_entry.options)
             new_options[CONF_SERVER_URL] = server_url
+            new_options[CONF_URL] = server_url
             new_options[CONF_BOT_NAME] = bot_name
+
+            new_data = dict(self.config_entry.data)
+            data_changed = False
+            for key in (CONF_SERVER_URL, CONF_URL):
+                if new_data.get(key) != server_url:
+                    new_data[key] = server_url
+                    data_changed = True
 
             # Keep existing bot_id
             bot_id = self.config_entry.data.get(CONF_BOT_ID) or self.config_entry.options.get(CONF_BOT_ID)
@@ -195,11 +203,10 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
                 new_options[CONF_TARGET_CONTACTS] = ""
 
                 # Also clear entry.data if present
-                if CONF_PAIRED_USERS in self.config_entry.data or CONF_TARGET_CONTACTS in self.config_entry.data:
-                    new_data = dict(self.config_entry.data)
+                if CONF_PAIRED_USERS in new_data or CONF_TARGET_CONTACTS in new_data:
                     new_data[CONF_PAIRED_USERS] = {}
                     new_data[CONF_TARGET_CONTACTS] = ""
-                    self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+                    data_changed = True
 
                 # Remove any existing individual user notify entities from Entity Registry
                 try:
@@ -211,6 +218,9 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
                             ent_reg.async_remove(ent.entity_id)
                 except Exception:
                     pass
+
+            if data_changed:
+                self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
 
             new_options.pop("clear_paired_users", None)
             return self.async_create_entry(title="", data=new_options)
@@ -225,9 +235,11 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             or self.config_entry.data.get(CONF_BOT_NAME)
             or DEFAULT_BOT_NAME
         )
-        server_url = (
+        server_url = get_clean_base_url(
             self.config_entry.options.get(CONF_SERVER_URL)
             or self.config_entry.data.get(CONF_SERVER_URL)
+            or self.config_entry.options.get(CONF_URL)
+            or self.config_entry.data.get(CONF_URL)
             or DEFAULT_SERVER_URL
         )
 
