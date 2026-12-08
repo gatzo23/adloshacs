@@ -5,7 +5,7 @@
         "title": "Adlos einrichten",
         "description": "Konfiguriere den Server und Namen für Home Assistant in der Adlos App.",
         "data": {
-          "server_url": "PocketBase Server-URL (Standard: https://pb.adlos.de)",
+          "server_url": "PocketBase Server-URL (z. B. https://your-pocketbase.example.com)",
           "bot_name": "Name des Bots / Kontakts (Standard: Home Assistant)"
         }
       },

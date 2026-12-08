@@ -1,6 +1,6 @@
 DOMAIN = "chad_app"
 
-DEFAULT_SERVER_URL = "https://pb.adlos.de"
+DEFAULT_SERVER_URL = "https://your-pocketbase.example.com"
 LEGACY_SERVER_HOSTS = ("pocket.nextbee.org",)
 DEFAULT_BOT_NAME = "Home Assistant"
 

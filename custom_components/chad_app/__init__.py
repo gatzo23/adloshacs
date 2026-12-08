@@ -81,7 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Chad App / Adlos from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
-    # Migrate legacy server URLs (e.g. https://pocket.nextbee.org -> https://pb.adlos.de)
+    # Migrate legacy server URLs to configured DEFAULT_SERVER_URL
     new_data = dict(entry.data)
     data_changed = False
     for key in (CONF_SERVER_URL, CONF_URL):
