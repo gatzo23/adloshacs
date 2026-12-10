@@ -63,6 +63,14 @@
           "name": "Audio Text, Dateipfad oder URL",
           "description": "Klartext zum automatischen Vorlesen per Home Assistant TTS (z.B. 'Rauchmelder meldet Rauch'), lokaler Audio-Pfad oder URL."
         },
+        "autoplay": {
+          "name": "Audio automatisch abspielen",
+          "description": "Wenn aktiv, spielt die Adlos-App die Sprachnachricht beim Empfang direkt ab (unterstützt auch Templates wie Abwesenheit)."
+        },
+        "urgent": {
+          "name": "Dringend / Alarm-Audio",
+          "description": "Markiert die Audio-Nachricht als dringenden Alarm (aktiviert automatisch Autoplay und Alarm-Audiokanal in Adlos)."
+        },
         "tts_entity": {
           "name": "TTS-Entität",
           "description": "Optionale Home Assistant TTS-Entität (z.B. tts.piper). Wenn leer, wird automatisch eine verfügbare TTS-Entität gewählt."

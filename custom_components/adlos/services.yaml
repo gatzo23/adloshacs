@@ -48,6 +48,20 @@ send_message:
       example: "Rauchmelder meldet Rauch"
       selector:
         text: {}
+    autoplay:
+      name: Auto-play Audio
+      description: "If enabled, the Adlos app automatically plays the audio message on arrival (supports templates, e.g. {{ is_state('person.kai', 'not_home') }})."
+      required: false
+      example: true
+      selector:
+        boolean: {}
+    urgent:
+      name: Urgent / Alarm Audio
+      description: "If enabled, marks the audio message as urgent (implies autoplay and requests alarm audio stream in Adlos)."
+      required: false
+      example: false
+      selector:
+        boolean: {}
     tts_entity:
       name: TTS Entity
       description: "Optional Home Assistant TTS entity override (e.g. tts.piper). If omitted, an available TTS entity is selected automatically."

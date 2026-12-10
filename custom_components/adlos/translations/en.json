@@ -63,6 +63,14 @@
           "name": "Audio Text, File Path or URL",
           "description": "Plain text to speak automatically via Home Assistant TTS (e.g. 'Smoke detected'), local audio path, or URL."
         },
+        "autoplay": {
+          "name": "Auto-play Audio",
+          "description": "If enabled, the Adlos app automatically plays the audio message on arrival (supports templates)."
+        },
+        "urgent": {
+          "name": "Urgent / Alarm Audio",
+          "description": "Marks the audio message as an urgent alert (implies autoplay and alarm audio stream in Adlos)."
+        },
         "tts_entity": {
           "name": "TTS Entity",
           "description": "Optional Home Assistant TTS entity override (e.g. tts.piper)."

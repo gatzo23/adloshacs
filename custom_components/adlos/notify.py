@@ -112,6 +112,10 @@ class AdlosChadNotifyEntity(NotifyEntity):
             call_data["language"] = language
         if tts_options:
             call_data["options"] = tts_options
+        if "autoplay" in data:
+            call_data["autoplay"] = data["autoplay"]
+        if "urgent" in data:
+            call_data["urgent"] = data["urgent"]
 
         try:
             await self.hass.services.async_call(DOMAIN, "send_message", call_data)
@@ -185,6 +189,10 @@ class AdlosUserNotifyEntity(NotifyEntity):
             call_data["language"] = language
         if tts_options:
             call_data["options"] = tts_options
+        if "autoplay" in data:
+            call_data["autoplay"] = data["autoplay"]
+        if "urgent" in data:
+            call_data["urgent"] = data["urgent"]
 
         try:
             await self.hass.services.async_call(DOMAIN, "send_message", call_data)

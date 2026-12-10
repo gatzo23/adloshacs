@@ -381,6 +381,33 @@ class TestAdlosSendMessage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decrypt_bytes(fields["file"][1], self.room_key), mp3_bytes)
         self.assertEqual(fields["file"][0]["filename"], "alarm.mp3")
 
+    async def test_send_message_audio_autoplay_and_urgent_metadata(self) -> None:
+        import json
+
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_bytes = b"RIFF\x10\x00\x00\x00WAVEfmt URGENT"
+        tts_mod.generate_media_source_id.reset_mock()
+        tts_mod.async_get_media_source_audio = AsyncMock(return_value=("wav", tts_bytes))
+
+        send_message = self.registered_services[("adlos", "send_message")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "audio": "Rauchmelder meldet Rauch",
+            "autoplay": "true",
+            "urgent": True,
+            "target": "Kai",
+        })
+        await send_message(call)
+
+        self.assertEqual(len(self.posted_calls), 1)
+        fields = _extract_form_fields(self.posted_calls[0][1]["data"])
+        self.assertEqual(fields["type"][1], "audio")
+        decrypted_text = decrypt_text(fields["text"][1], self.room_key)
+        meta = json.loads(decrypted_text)
+        self.assertTrue(meta["adlos_audio_meta"])
+        self.assertTrue(meta["autoplay"])
+        self.assertTrue(meta["urgent"])
+        self.assertEqual(meta["text"], "Rauchmelder meldet Rauch")
+
     async def test_notify_entities_forward_to_adlos_send_message(self) -> None:
         broadcast = AdlosChadNotifyEntity(self.hass, self.entry)
         await broadcast.async_send_message(

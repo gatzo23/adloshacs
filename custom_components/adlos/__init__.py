@@ -69,6 +69,17 @@ def _looks_like_file_path(value: str) -> bool:
     return False
 
 
+def _to_bool(value: Any) -> bool:
+    """Converts booleans and Home Assistant template strings ('true'/'on'/'1') to bool."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return False
+
+
 def _read_file_bytes(file_path: str) -> bytes:
     """Synchronously reads bytes from a local file (must be executed in executor)."""
     with open(file_path, "rb") as f:
@@ -543,6 +554,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not isinstance(tts_options, dict):
             tts_options = None
 
+        raw_autoplay = call_data.get("autoplay") if "autoplay" in call_data else extra_data.get("autoplay")
+        raw_urgent = call_data.get("urgent") if "urgent" in call_data else extra_data.get("urgent")
+        audio_urgent = _to_bool(raw_urgent)
+        audio_autoplay = _to_bool(raw_autoplay) or audio_urgent
+
         audio_bytes: bytes | None = None
         audio_local_path: str | None = None
         audio_filename = "audio.wav"
@@ -675,13 +691,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if has_audio_payload:
             if should_send_primary:
                 await asyncio.sleep(0.15)
+            effective_audio_text = audio_caption
+            if audio_autoplay or audio_urgent:
+                effective_audio_text = json.dumps(
+                    {
+                        "adlos_audio_meta": True,
+                        "autoplay": audio_autoplay,
+                        "urgent": audio_urgent,
+                        "text": audio_caption or "🎤 Sprachnachricht",
+                    },
+                    ensure_ascii=False,
+                )
             audio_tasks = []
             for room in target_rooms:
                 if audio_bytes is not None:
                     audio_tasks.append(
                         _async_send_bytes_to_room(
                             room,
-                            audio_caption,
+                            effective_audio_text,
                             audio_bytes,
                             filename=audio_filename,
                             content_type=audio_content_type,
@@ -693,7 +720,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     audio_tasks.append(
                         _async_send_file_to_room(
                             room,
-                            audio_caption,
+                            effective_audio_text,
                             audio_local_path,
                             custom_key=custom_key,
                             msg_type="audio",
@@ -714,6 +741,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("image"): vol.Any(cv.string, None),
         vol.Optional("audio"): vol.Any(cv.string, None),
         vol.Optional("audio_path"): vol.Any(cv.string, None),
+        vol.Optional("autoplay"): vol.Any(bool, cv.string, None),
+        vol.Optional("urgent"): vol.Any(bool, cv.string, None),
         vol.Optional("tts_entity"): vol.Any(cv.string, None),
         vol.Optional("tts"): vol.Any(cv.string, None),
         vol.Optional("language"): vol.Any(cv.string, None),
