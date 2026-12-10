@@ -391,6 +391,64 @@ class TestAudioSupport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields["type"][1], "audio")
         self.assertEqual(decrypt_bytes(fields["file"][1], self.room_key), tts_bytes)
 
+    async def test_send_message_combined_image_text_and_audio(self) -> None:
+        img_path = Path(self.tmp_dir.name) / "www" / "door.jpg"
+        img_path.parent.mkdir(parents=True, exist_ok=True)
+        img_bytes = b"\xff\xd8\xff\xe0FAKE_JPG"
+        img_path.write_bytes(img_bytes)
+
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_bytes = b"RIFF\x10\x00\x00\x00WAVEfmt COMBO"
+        tts_mod.generate_media_source_id.reset_mock()
+        tts_mod.async_get_media_source_audio = AsyncMock(return_value=("wav", tts_bytes))
+
+        send_message = self.registered_services[(DOMAIN, "send_message")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "title": "Haustür",
+            "message": "Bewegung erkannt",
+            "image": "/local/door.jpg",
+            "audio": "Bewegung an der Haustür",
+            "target": "Kai",
+        })
+        await send_message(call)
+
+        self.assertEqual(len(self.posted_calls), 2)
+        # First call: image + text
+        first_fields = _extract_form_fields(self.posted_calls[0][1]["data"])
+        self.assertEqual(first_fields["type"][1], "image")
+        self.assertEqual(decrypt_text(first_fields["text"][1], self.room_key), "Haustür\nBewegung erkannt")
+        self.assertEqual(decrypt_bytes(first_fields["file"][1], self.room_key), img_bytes)
+
+        # Second call: audio
+        second_fields = _extract_form_fields(self.posted_calls[1][1]["data"])
+        self.assertEqual(second_fields["type"][1], "audio")
+        self.assertEqual(decrypt_bytes(second_fields["file"][1], self.room_key), tts_bytes)
+
+    async def test_send_message_combined_text_and_audio(self) -> None:
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_bytes = b"RIFF\x10\x00\x00\x00WAVEfmt TEXT_AUDIO"
+        tts_mod.generate_media_source_id.reset_mock()
+        tts_mod.async_get_media_source_audio = AsyncMock(return_value=("wav", tts_bytes))
+
+        send_message = self.registered_services[(DOMAIN, "send_message")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "message": "Rauchmelder im Flur!",
+            "audio": "Achtung Rauchmelder",
+            "target": "Kai",
+        })
+        await send_message(call)
+
+        self.assertEqual(len(self.posted_calls), 2)
+        # First call: text JSON payload
+        first_json = self.posted_calls[0][1]["json"]
+        self.assertEqual(first_json["type"], "text")
+        self.assertEqual(decrypt_text(first_json["text"], self.room_key), "Rauchmelder im Flur!")
+
+        # Second call: audio FormData payload
+        second_fields = _extract_form_fields(self.posted_calls[1][1]["data"])
+        self.assertEqual(second_fields["type"][1], "audio")
+        self.assertEqual(decrypt_bytes(second_fields["file"][1], self.room_key), tts_bytes)
+
     async def test_notify_entities_forward_audio_and_tts(self) -> None:
         broadcast = AdlosChadNotifyEntity(self.hass, self.entry)
         await broadcast.async_send_message(

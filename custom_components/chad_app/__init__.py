@@ -513,6 +513,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def send_message(call: ServiceCall, force_audio: bool = False) -> None:
         """Service to send message, photo, or audio to one or multiple recipients."""
         target_rooms, text, file_path, custom_key = _extract_params(call)
+        original_text = text
 
         call_data = call.data
         extra_data = call_data.get("data") if isinstance(call_data.get("data"), dict) else {}
@@ -547,12 +548,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             file_path = None
 
         audio_bytes: bytes | None = None
+        audio_local_path: str | None = None
         audio_filename = "audio.wav"
         audio_content_type = "audio/wav"
+        audio_caption = original_text
         tts_text_to_speak: str | None = None
 
         if tts_entity:
-            tts_text_to_speak = text or (
+            tts_text_to_speak = original_text or (
                 audio_source
                 if (audio_source and not audio_source.startswith(("http://", "https://")) and not _looks_like_file_path(audio_source))
                 else None
@@ -571,31 +574,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             else:
                 resolved_audio_path = _resolve_local_file_path(hass, audio_source)
                 if resolved_audio_path and await hass.async_add_executor_job(os.path.exists, resolved_audio_path):
-                    tasks = [
-                        _async_send_file_to_room(
-                            room,
-                            text,
-                            resolved_audio_path,
-                            custom_key=custom_key,
-                            msg_type="audio",
-                        )
-                        for room in target_rooms
-                    ]
-                    if tasks:
-                        await asyncio.gather(*tasks, return_exceptions=True)
-                    return
-                if _looks_like_file_path(audio_source):
+                    audio_local_path = resolved_audio_path
+                elif _looks_like_file_path(audio_source):
                     _LOGGER.error("ADLOS: Audio file does not exist: '%s'", audio_source)
-                    if force_audio:
-                        return
                 else:
                     # Plain text passed in the audio field -> automatically synthesize via TTS
                     tts_text_to_speak = audio_source
-                    if not text:
-                        text = audio_source
-        elif force_audio and text:
+                    if not audio_caption:
+                        audio_caption = audio_source
+        elif force_audio and original_text:
             # send_audio called with message only -> automatically synthesize via TTS
-            tts_text_to_speak = text
+            tts_text_to_speak = original_text
 
         if tts_text_to_speak:
             resolved_tts = tts_entity or _resolve_default_tts_entity()
@@ -604,8 +593,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     "ADLOS: Cannot synthesize audio for text '%s' because no TTS entity (tts.*) is configured in Home Assistant",
                     tts_text_to_speak[:60],
                 )
-                if force_audio:
-                    return
             else:
                 tts_result = await _async_generate_tts_audio(
                     tts_entity=resolved_tts,
@@ -616,27 +603,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if tts_result is not None:
                     audio_bytes, audio_filename, audio_content_type = tts_result
 
-        if audio_bytes is not None:
-            tasks = [
-                _async_send_bytes_to_room(
-                    room,
-                    text,
-                    audio_bytes,
-                    filename=audio_filename,
-                    content_type=audio_content_type,
-                    custom_key=custom_key,
-                    msg_type="audio",
-                )
-                for room in target_rooms
-            ]
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            return
+        has_audio_payload = audio_bytes is not None or audio_local_path is not None
 
         if force_audio:
-            _LOGGER.warning(
-                "ADLOS: send_audio called without valid audio file, URL, or tts_entity + message"
-            )
+            if not has_audio_payload:
+                _LOGGER.warning(
+                    "ADLOS: send_audio called without valid audio file, URL, or tts_entity + message"
+                )
+                return
+            audio_tasks = []
+            for room in target_rooms:
+                if audio_bytes is not None:
+                    audio_tasks.append(
+                        _async_send_bytes_to_room(
+                            room,
+                            audio_caption,
+                            audio_bytes,
+                            filename=audio_filename,
+                            content_type=audio_content_type,
+                            custom_key=custom_key,
+                            msg_type="audio",
+                        )
+                    )
+                elif audio_local_path is not None:
+                    audio_tasks.append(
+                        _async_send_file_to_room(
+                            room,
+                            audio_caption,
+                            audio_local_path,
+                            custom_key=custom_key,
+                            msg_type="audio",
+                        )
+                    )
+            if audio_tasks:
+                await asyncio.gather(*audio_tasks, return_exceptions=True)
             return
 
         # Handle camera snapshot
@@ -683,27 +683,63 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not local_file_exists:
                 _LOGGER.warning("ADLOS: File path '%s' does not exist, sending text only", resolved_file_path)
 
-        tasks = []
-        for room in target_rooms:
-            if snapshot_bytes is not None:
-                tasks.append(
-                    _async_send_bytes_to_room(
-                        room,
-                        text,
-                        snapshot_bytes,
-                        filename=snapshot_filename,
-                        content_type=snapshot_content_type,
-                        custom_key=custom_key,
-                        msg_type="image",
+        # 1. Send image/camera or text message first (unless this was an audio-only call with no text/image)
+        should_send_primary = (
+            snapshot_bytes is not None
+            or (resolved_file_path and local_file_exists)
+            or bool(original_text)
+            or not has_audio_payload
+        )
+        if should_send_primary:
+            primary_tasks = []
+            for room in target_rooms:
+                if snapshot_bytes is not None:
+                    primary_tasks.append(
+                        _async_send_bytes_to_room(
+                            room,
+                            original_text,
+                            snapshot_bytes,
+                            filename=snapshot_filename,
+                            content_type=snapshot_content_type,
+                            custom_key=custom_key,
+                            msg_type="image",
+                        )
                     )
-                )
-            elif resolved_file_path and local_file_exists:
-                tasks.append(_async_send_file_to_room(room, text, resolved_file_path, custom_key))
-            else:
-                tasks.append(_async_send_text_to_room(room, text, custom_key))
+                elif resolved_file_path and local_file_exists:
+                    primary_tasks.append(_async_send_file_to_room(room, original_text, resolved_file_path, custom_key))
+                else:
+                    primary_tasks.append(_async_send_text_to_room(room, original_text, custom_key))
+            if primary_tasks:
+                await asyncio.gather(*primary_tasks, return_exceptions=True)
 
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # 2. Send audio message additionally if requested
+        if has_audio_payload:
+            audio_tasks = []
+            for room in target_rooms:
+                if audio_bytes is not None:
+                    audio_tasks.append(
+                        _async_send_bytes_to_room(
+                            room,
+                            audio_caption,
+                            audio_bytes,
+                            filename=audio_filename,
+                            content_type=audio_content_type,
+                            custom_key=custom_key,
+                            msg_type="audio",
+                        )
+                    )
+                elif audio_local_path is not None:
+                    audio_tasks.append(
+                        _async_send_file_to_room(
+                            room,
+                            audio_caption,
+                            audio_local_path,
+                            custom_key=custom_key,
+                            msg_type="audio",
+                        )
+                    )
+            if audio_tasks:
+                await asyncio.gather(*audio_tasks, return_exceptions=True)
 
     async def send_photo(call: ServiceCall):
         """Service alias to send photo."""
