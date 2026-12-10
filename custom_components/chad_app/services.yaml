@@ -42,10 +42,10 @@ send_message:
       selector:
         text: {}
     audio:
-      name: Audio File Path or URL
-      description: "Optional local audio file path (/config/www/alarm.wav, /local/alarm.mp3) or HTTP(S) audio URL."
+      name: Audio Text, File Path or URL
+      description: "Plain text to speak automatically via Home Assistant TTS (e.g. 'Rauchmelder meldet Rauch'), a local audio file path (/config/www/alarm.wav), or an HTTP(S) audio URL."
       required: false
-      example: "/config/www/rauchmelder.wav"
+      example: "Rauchmelder meldet Rauch"
       selector:
         text: {}
     tts_entity:
@@ -122,13 +122,13 @@ send_photo:
 
 send_audio:
   name: Send audio via Adlos
-  description: Sends an end-to-end encrypted audio file (WAV, MP3, OGG, M4A) or Home Assistant TTS voice message to paired Adlos users.
+  description: Sends an end-to-end encrypted audio message to paired Adlos users — either by typing plain text (auto-synthesized via Home Assistant TTS), a local audio file path, or an audio URL.
   fields:
     audio:
-      name: Audio File Path or URL
-      description: "Local path (/config/www/alarm.wav, /local/alarm.mp3) or HTTP(S) URL of the audio file. Optional if tts_entity + message are provided."
+      name: Audio Text, File Path or URL
+      description: "Enter plain text to automatically convert to speech (e.g. 'Rauchmelder meldet Rauch'), a local path (/config/www/alarm.wav), or an HTTP(S) URL."
       required: false
-      example: "/config/www/rauchmelder.wav"
+      example: "Rauchmelder meldet Rauch"
       selector:
         text: {}
     tts_entity:

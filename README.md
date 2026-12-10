@@ -75,8 +75,16 @@ data:
     image: "/config/www/garten.jpg"
 ```
 
-### 4. Audio-Datei oder TTS-Sprachnachricht senden (`chad_app.send_audio` / `notify.adlos`)
-Du kannst lokale Audio-Dateien (`.wav`, `.mp3`, `.ogg`, `.m4a`), Audio-URLs oder direkt über Home Assistant TTS (z. B. `tts.piper` oder `tts.cloud`) generierte Sprachnachrichten Ende-zu-Ende verschlüsselt in den Adlos-Chat senden:
+### 4. Audio-Datei oder Text direkt als Sprachnachricht senden (`chad_app.send_audio` / `notify.adlos`)
+Gib im Feld `audio` einfach direkt einen Text ein – die Integration nutzt automatisch deine konfigurierte Home Assistant TTS-Entität (z. B. Piper, Cloud oder Google Translate) und sendet die Ansage Ende-zu-Ende verschlüsselt als Sprachnachricht in den Adlos-Chat. Alternativ werden auch lokale Audiodateien (`.wav`, `.mp3`, `.ogg`, `.m4a`) und HTTP(S)-URLs unterstützt:
+
+**Text direkt als Audio senden (automatisches TTS):**
+```yaml
+action: chad_app.send_audio
+data:
+  audio: "Achtung! Rauchmelder im Flur meldet Rauch!"
+  target: "Kai"
+```
 
 **Lokale Audio-Datei senden:**
 ```yaml
@@ -85,16 +93,7 @@ data:
   audio: "/config/www/rauchmelder.wav"
   target: "Kai"
 ```
-
-**Text direkt per Home Assistant TTS als Sprachnachricht senden:**
-```yaml
-action: chad_app.send_audio
-data:
-  tts_entity: tts.piper
-  message: "Achtung! Rauchmelder im Flur meldet Rauch!"
-  language: "de_DE"
-```
-*(Alternativ auch über `notify.adlos` mit `data: { tts_entity: tts.piper }` oder `data: { audio: "/config/www/rauchmelder.wav" }`.)*
+*(Optional kannst du `tts_entity` und `language` explizit angeben. Funktioniert ebenso über `notify.adlos` mit `data: { audio: "Rauchmelder meldet Rauch" }`.)*
 
 ### 5. Gezielt an bestimmte Personen senden
 Wenn mehrere Familienmitglieder gekoppelt sind, kannst du Benachrichtigungen gezielt an einzelne Kontakte senden (oder weglassen, um an alle zu senden):

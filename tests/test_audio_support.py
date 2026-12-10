@@ -220,6 +220,8 @@ class TestAudioSupport(unittest.IsolatedAsyncioTestCase):
             (domain, name), handler
         )
         self.hass.services.async_call = AsyncMock()
+        self.hass.states.async_entity_ids = MagicMock(return_value=["tts.google_translate_de", "tts.piper"])
+        self.hass.states.get = MagicMock(return_value=MagicMock(state="2026-12-10T10:00:00+00:00"))
 
         self.entry = MagicMock()
         self.entry.entry_id = "entry_1"
@@ -329,6 +331,65 @@ class TestAudioSupport(unittest.IsolatedAsyncioTestCase):
         fields = _extract_form_fields(kwargs["data"])
         self.assertEqual(fields["type"][1], "audio")
         self.assertEqual(decrypt_bytes(fields["file"][1], self.room_key), mp3_bytes)
+
+    async def test_send_audio_plain_text_auto_tts(self) -> None:
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_bytes = b"RIFF\x10\x00\x00\x00WAVEfmt AUTO_TTS"
+        tts_mod.generate_media_source_id.reset_mock()
+        tts_mod.async_get_media_source_audio = AsyncMock(return_value=("wav", tts_bytes))
+
+        send_audio = self.registered_services[(DOMAIN, "send_audio")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "audio": "Rauchmelder meldet Rauch",
+            "target": "Kai",
+        })
+        await send_audio(call)
+
+        tts_mod.generate_media_source_id.assert_called_once()
+        _, tts_kwargs = tts_mod.generate_media_source_id.call_args
+        self.assertEqual(tts_kwargs["engine"], "tts.piper")
+        self.assertEqual(tts_kwargs["message"], "Rauchmelder meldet Rauch")
+
+        self.assertEqual(len(self.posted_calls), 1)
+        _, kwargs = self.posted_calls[0]
+        fields = _extract_form_fields(kwargs["data"])
+        self.assertEqual(fields["type"][1], "audio")
+        self.assertEqual(decrypt_text(fields["text"][1], self.room_key), "Rauchmelder meldet Rauch")
+        self.assertEqual(decrypt_bytes(fields["file"][1], self.room_key), tts_bytes)
+
+    async def test_send_audio_missing_path_does_not_fallback_to_tts(self) -> None:
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_mod.generate_media_source_id.reset_mock()
+
+        send_audio = self.registered_services[(DOMAIN, "send_audio")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "audio": "/config/www/does_not_exist.wav",
+            "target": "Kai",
+        })
+        await send_audio(call)
+
+        tts_mod.generate_media_source_id.assert_not_called()
+        self.assertEqual(len(self.posted_calls), 0)
+
+    async def test_send_audio_message_only_auto_tts(self) -> None:
+        tts_mod = sys.modules["homeassistant.components.tts"]
+        tts_bytes = b"RIFF\x10\x00\x00\x00WAVEfmt MSG_ONLY"
+        tts_mod.generate_media_source_id.reset_mock()
+        tts_mod.async_get_media_source_audio = AsyncMock(return_value=("wav", tts_bytes))
+
+        send_audio = self.registered_services[(DOMAIN, "send_audio")]
+        call = sys.modules["homeassistant.core"].ServiceCall({
+            "message": "Waschmaschine ist fertig",
+            "target": "Kai",
+        })
+        await send_audio(call)
+
+        tts_mod.generate_media_source_id.assert_called_once()
+        self.assertEqual(len(self.posted_calls), 1)
+        _, kwargs = self.posted_calls[0]
+        fields = _extract_form_fields(kwargs["data"])
+        self.assertEqual(fields["type"][1], "audio")
+        self.assertEqual(decrypt_bytes(fields["file"][1], self.room_key), tts_bytes)
 
     async def test_notify_entities_forward_audio_and_tts(self) -> None:
         broadcast = AdlosChadNotifyEntity(self.hass, self.entry)

@@ -57,6 +57,18 @@ def _is_audio_file(filename: str | None, content_type: str | None = None) -> boo
     return False
 
 
+def _looks_like_file_path(value: str) -> bool:
+    """Returns True if a string looks like a local filesystem path or audio filename."""
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    if cleaned.startswith(("/", "./", "../", "~/")):
+        return True
+    if _is_audio_file(cleaned) and " " not in cleaned:
+        return True
+    return False
+
+
 def _read_file_bytes(file_path: str) -> bytes:
     """Synchronously reads bytes from a local file (must be executed in executor)."""
     with open(file_path, "rb") as f:
@@ -339,6 +351,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.error("ADLOS: Exception downloading media URL '%s': %s", url, err)
             return None
 
+    def _resolve_default_tts_entity() -> str | None:
+        """Auto-detects an available Home Assistant TTS entity when none is explicitly provided."""
+        try:
+            tts_entities = list(hass.states.async_entity_ids("tts"))
+        except Exception:
+            tts_entities = []
+
+        if not tts_entities:
+            return None
+
+        # Prefer available (non-unavailable/unknown) entities
+        available: list[str] = []
+        for ent_id in tts_entities:
+            state_obj = hass.states.get(ent_id)
+            state_val = getattr(state_obj, "state", None)
+            if state_val not in ("unavailable", "unknown"):
+                available.append(ent_id)
+
+        candidates = available or tts_entities
+        for preferred in ("piper", "home_assistant_cloud", "cloud", "google_translate"):
+            for ent_id in candidates:
+                if preferred in ent_id.lower():
+                    return ent_id
+        return candidates[0]
+
     async def _async_generate_tts_audio(
         tts_entity: str,
         message: str,
@@ -512,18 +549,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         audio_bytes: bytes | None = None
         audio_filename = "audio.wav"
         audio_content_type = "audio/wav"
+        tts_text_to_speak: str | None = None
 
         if tts_entity:
-            if text:
-                tts_result = await _async_generate_tts_audio(
-                    tts_entity=tts_entity,
-                    message=text,
-                    language=tts_language,
-                    options=tts_options,
-                )
-                if tts_result is not None:
-                    audio_bytes, audio_filename, audio_content_type = tts_result
-            else:
+            tts_text_to_speak = text or (
+                audio_source
+                if (audio_source and not audio_source.startswith(("http://", "https://")) and not _looks_like_file_path(audio_source))
+                else None
+            )
+            if not tts_text_to_speak:
                 _LOGGER.warning("ADLOS: tts_entity '%s' specified without message text", tts_entity)
         elif audio_source:
             if audio_source.startswith(("http://", "https://")):
@@ -550,9 +584,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     if tasks:
                         await asyncio.gather(*tasks, return_exceptions=True)
                     return
-                _LOGGER.error("ADLOS: Audio file does not exist: '%s'", audio_source)
+                if _looks_like_file_path(audio_source):
+                    _LOGGER.error("ADLOS: Audio file does not exist: '%s'", audio_source)
+                    if force_audio:
+                        return
+                else:
+                    # Plain text passed in the audio field -> automatically synthesize via TTS
+                    tts_text_to_speak = audio_source
+                    if not text:
+                        text = audio_source
+        elif force_audio and text:
+            # send_audio called with message only -> automatically synthesize via TTS
+            tts_text_to_speak = text
+
+        if tts_text_to_speak:
+            resolved_tts = tts_entity or _resolve_default_tts_entity()
+            if not resolved_tts:
+                _LOGGER.error(
+                    "ADLOS: Cannot synthesize audio for text '%s' because no TTS entity (tts.*) is configured in Home Assistant",
+                    tts_text_to_speak[:60],
+                )
                 if force_audio:
                     return
+            else:
+                tts_result = await _async_generate_tts_audio(
+                    tts_entity=resolved_tts,
+                    message=tts_text_to_speak,
+                    language=tts_language,
+                    options=tts_options,
+                )
+                if tts_result is not None:
+                    audio_bytes, audio_filename, audio_content_type = tts_result
 
         if audio_bytes is not None:
             tasks = [
