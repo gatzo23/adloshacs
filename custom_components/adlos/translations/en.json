@@ -1,0 +1,81 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Adlos",
+        "description": "Configure the server and display name for Home Assistant in the Adlos App.",
+        "data": {
+          "server_url": "PocketBase Server URL (e.g. https://your-pocketbase.example.com)",
+          "bot_name": "Bot / Contact Name (Default: Home Assistant)"
+        }
+      },
+      "pair": {
+        "title": "Pair with Adlos",
+        "description": "Scan the QR code with the Adlos App on your smartphone (**Add Contact -> Scan QR Code**):\n\n{qr_image}\n\n- **Bot ID:** `{bot_id}`\n- **Name:** `{bot_name}`\n- **Server:** `{server_url}`"
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect"
+    },
+    "abort": {
+      "already_configured": "Device is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Adlos Settings & QR Code",
+        "description": "Currently paired contacts: **{users_count}**\n\nScan the QR code with additional smartphones:\n\n{qr_image}",
+        "data": {
+          "server_url": "PocketBase Server URL",
+          "bot_name": "Bot / Contact Name",
+          "clear_paired_users": "Reset / clear paired contacts"
+        }
+      }
+    }
+  },
+  "services": {
+    "send_message": {
+      "name": "Send message",
+      "description": "Sends an end-to-end encrypted text message, camera snapshot, image, and/or audio/TTS message to Adlos users.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "Optional main text of the message."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Optional title of the message."
+        },
+        "target": {
+          "name": "Recipient",
+          "description": "Name, Contact ID, or room. If empty, sends to all paired users."
+        },
+        "camera": {
+          "name": "Camera Entity",
+          "description": "Optional camera entity (e.g. camera.front_door) for automatic live snapshot."
+        },
+        "image": {
+          "name": "Image Path / URL",
+          "description": "Optional local path (e.g. /config/www/snapshot.jpg) or URL."
+        },
+        "audio": {
+          "name": "Audio Text, File Path or URL",
+          "description": "Plain text to speak automatically via Home Assistant TTS (e.g. 'Smoke detected'), local audio path, or URL."
+        },
+        "tts_entity": {
+          "name": "TTS Entity",
+          "description": "Optional Home Assistant TTS entity override (e.g. tts.piper)."
+        },
+        "language": {
+          "name": "TTS Language",
+          "description": "Optional language code for TTS synthesis (e.g. de-DE or en-US)."
+        },
+        "encryption_key": {
+          "name": "Encryption Key",
+          "description": "Optional custom AES encryption key."
+        }
+      }
+    }
+  }
+}

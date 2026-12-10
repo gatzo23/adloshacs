@@ -1,0 +1,72 @@
+# Service definitions for Adlos Integration
+
+send_message:
+  name: Send message via Adlos
+  description: Sends an end-to-end encrypted text message, camera snapshot, image, and/or audio/TTS message to paired Adlos users.
+  fields:
+    message:
+      name: Message / Text
+      description: Optional main message text to send.
+      required: false
+      example: "Die Waschmaschine ist fertig! 🧺"
+      selector:
+        text:
+          multiline: true
+    title:
+      name: Title
+      description: Optional title for the notification.
+      required: false
+      example: "Haushalt"
+      selector:
+        text: {}
+    target:
+      name: Target / Recipient(s)
+      description: "Optional recipient(s). Can be a paired user name (e.g. 'Kai'), a 15-character PocketBase contact ID, or a room name prefixed with 'room:'. If omitted, sends to all paired users."
+      required: false
+      example: "Kai"
+      selector:
+        text: {}
+    camera:
+      name: Camera Entity
+      description: "Optional camera entity (e.g. camera.haustuer) for automatic live snapshot delivery."
+      required: false
+      example: "camera.haustuer"
+      selector:
+        entity:
+          domain: camera
+    image:
+      name: Image / Photo Path or URL
+      description: "Optional local path (/config/www/snapshot.jpg) or image URL."
+      required: false
+      example: "/config/www/snapshot.jpg"
+      selector:
+        text: {}
+    audio:
+      name: Audio Text, File Path or URL
+      description: "Plain text to speak automatically via Home Assistant TTS (e.g. 'Rauchmelder meldet Rauch'), a local audio file path (/config/www/alarm.wav), or an HTTP(S) audio URL."
+      required: false
+      example: "Rauchmelder meldet Rauch"
+      selector:
+        text: {}
+    tts_entity:
+      name: TTS Entity
+      description: "Optional Home Assistant TTS entity override (e.g. tts.piper). If omitted, an available TTS entity is selected automatically."
+      required: false
+      example: "tts.piper"
+      selector:
+        entity:
+          domain: tts
+    language:
+      name: TTS Language
+      description: "Optional language code for TTS synthesis (e.g. de-DE or de)."
+      required: false
+      example: "de-DE"
+      selector:
+        text: {}
+    encryption_key:
+      name: Encryption Key
+      description: Optional custom AES encryption key override.
+      required: false
+      example: "adlos_custom_secret"
+      selector:
+        text: {}

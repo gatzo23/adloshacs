@@ -1,4 +1,4 @@
-"""Adlos notification service & entity platform for Chad App / Adlos."""
+"""Adlos notification service & entity platform."""
 
 from __future__ import annotations
 

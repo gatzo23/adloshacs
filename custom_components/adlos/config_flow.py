@@ -1,4 +1,4 @@
-"""Config and Options Flow for Adlos / Chad App integration."""
+"""Config and Options Flow for Adlos integration."""
 
 from __future__ import annotations
 

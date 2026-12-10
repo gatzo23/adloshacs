@@ -1,4 +1,4 @@
-"""Cryptographic and room derivation helpers for Adlos / chad_app."""
+"""Cryptographic and room derivation helpers for Adlos."""
 
 import os
 import re

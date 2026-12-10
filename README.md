@@ -22,7 +22,7 @@ Home Assistant verhält sich dabei für dich exakt wie ein normaler menschlicher
 5. Starte Home Assistant neu.
 
 ### Manuelle Installation
-Kopiere den Ordner `custom_components/chad_app` in dein Home Assistant Verzeichnis `/config/custom_components/chad_app` und starte Home Assistant neu.
+Kopiere den Ordner `custom_components/adlos` in dein Home Assistant Verzeichnis `/config/custom_components/adlos` und starte Home Assistant neu.
 
 ---
 
@@ -75,12 +75,22 @@ data:
     image: "/config/www/garten.jpg"
 ```
 
-### 4. Audio-Datei oder Text direkt als Sprachnachricht senden (`chad_app.send_audio` / `notify.adlos`)
-Gib im Feld `audio` einfach direkt einen Text ein – die Integration nutzt automatisch deine konfigurierte Home Assistant TTS-Entität (z. B. Piper, Cloud oder Google Translate) und sendet die Ansage Ende-zu-Ende verschlüsselt als Sprachnachricht in den Adlos-Chat. Alternativ werden auch lokale Audiodateien (`.wav`, `.mp3`, `.ogg`, `.m4a`) und HTTP(S)-URLs unterstützt:
+### 4. Audio-Datei oder Text direkt als Sprachnachricht senden (`adlos.send_message` / `notify.adlos`)
+Gib im Feld `audio` einfach direkt einen Text ein – die Integration nutzt automatisch deine konfigurierte Home Assistant TTS-Entität (z. B. Piper, Cloud oder Google Translate) und sendet die Ansage Ende-zu-Ende verschlüsselt als Sprachnachricht in den Adlos-Chat. Du kannst Text, Kamera-Schnappschuss und Audio auch direkt in einem Aufruf kombinieren:
 
-**Text direkt als Audio senden (automatisches TTS):**
+**Kamera-Schnappschuss + Text + Sprachnachricht in einem Aufruf:**
 ```yaml
-action: chad_app.send_audio
+action: adlos.send_message
+data:
+  camera: camera.buerokamera
+  message: "Büro"
+  target: "Kai"
+  audio: "Hallo Kai, es wurde jemand im Büro entdeckt."
+```
+
+**Nur Text direkt als Audio senden (automatisches TTS):**
+```yaml
+action: adlos.send_message
 data:
   audio: "Achtung! Rauchmelder im Flur meldet Rauch!"
   target: "Kai"
@@ -88,7 +98,7 @@ data:
 
 **Lokale Audio-Datei senden:**
 ```yaml
-action: chad_app.send_audio
+action: adlos.send_message
 data:
   audio: "/config/www/rauchmelder.wav"
   target: "Kai"

@@ -1,4 +1,4 @@
-DOMAIN = "chad_app"
+DOMAIN = "adlos"
 
 DEFAULT_SERVER_URL = "https://your-pocketbase.example.com"
 LEGACY_SERVER_HOSTS = ("pocket.nextbee.org",)

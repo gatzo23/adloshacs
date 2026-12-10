@@ -1,4 +1,4 @@
-"""Chad App / Adlos Home Assistant Integration with native Adlos protocol, E2EE, and bidirectional chat."""
+"""Adlos Home Assistant Integration with native Adlos protocol, E2EE, and bidirectional chat."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def _resolve_local_file_path(hass: HomeAssistant, raw_path: str | None) -> str |
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Chad App / Adlos from a config entry."""
+    """Set up Adlos from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
     # Migrate legacy server URLs to configured DEFAULT_SERVER_URL
@@ -510,8 +510,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         custom_key = data.get("encryption_key") or extra_data.get("encryption_key")
         return target_rooms, text, file_path, custom_key
 
-    async def send_message(call: ServiceCall, force_audio: bool = False) -> None:
-        """Service to send message, photo, or audio to one or multiple recipients."""
+    async def send_message(call: ServiceCall) -> None:
+        """Service to send message, photo/camera snapshot, and/or audio to one or multiple recipients."""
         target_rooms, text, file_path, custom_key = _extract_params(call)
         original_text = text
 
@@ -542,10 +542,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tts_options = call_data.get("options") or extra_data.get("options")
         if not isinstance(tts_options, dict):
             tts_options = None
-
-        if force_audio and not audio_source and not tts_entity and file_path:
-            audio_source = file_path
-            file_path = None
 
         audio_bytes: bytes | None = None
         audio_local_path: str | None = None
@@ -582,9 +578,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     tts_text_to_speak = audio_source
                     if not audio_caption:
                         audio_caption = audio_source
-        elif force_audio and original_text:
-            # send_audio called with message only -> automatically synthesize via TTS
-            tts_text_to_speak = original_text
 
         if tts_text_to_speak:
             resolved_tts = tts_entity or _resolve_default_tts_entity()
@@ -604,40 +597,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     audio_bytes, audio_filename, audio_content_type = tts_result
 
         has_audio_payload = audio_bytes is not None or audio_local_path is not None
-
-        if force_audio:
-            if not has_audio_payload:
-                _LOGGER.warning(
-                    "ADLOS: send_audio called without valid audio file, URL, or tts_entity + message"
-                )
-                return
-            audio_tasks = []
-            for room in target_rooms:
-                if audio_bytes is not None:
-                    audio_tasks.append(
-                        _async_send_bytes_to_room(
-                            room,
-                            audio_caption,
-                            audio_bytes,
-                            filename=audio_filename,
-                            content_type=audio_content_type,
-                            custom_key=custom_key,
-                            msg_type="audio",
-                        )
-                    )
-                elif audio_local_path is not None:
-                    audio_tasks.append(
-                        _async_send_file_to_room(
-                            room,
-                            audio_caption,
-                            audio_local_path,
-                            custom_key=custom_key,
-                            msg_type="audio",
-                        )
-                    )
-            if audio_tasks:
-                await asyncio.gather(*audio_tasks, return_exceptions=True)
-            return
 
         # Handle camera snapshot
         camera_entity = (
@@ -714,6 +673,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         # 2. Send audio message additionally if requested
         if has_audio_payload:
+            if should_send_primary:
+                await asyncio.sleep(0.15)
             audio_tasks = []
             for room in target_rooms:
                 if audio_bytes is not None:
@@ -741,45 +702,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if audio_tasks:
                 await asyncio.gather(*audio_tasks, return_exceptions=True)
 
-    async def send_photo(call: ServiceCall):
-        """Service alias to send photo."""
-        await send_message(call)
-
-    async def send_audio(call: ServiceCall):
-        """Service to send an encrypted audio file or TTS voice message."""
-        await send_message(call, force_audio=True)
-
-    async def register_user(call: ServiceCall):
-        """Registers a user contact manually."""
-        contact_id = str(call.data.get("contact_id") or call.data.get("id") or "").strip()
-        user_name = str(call.data.get("name") or call.data.get("user_name") or "").strip() or contact_id
-        if contact_id:
-            room_key = str(call.data.get("room_key") or call.data.get("key") or "").strip()
-            cur_paired = dict(hass.data[DOMAIN][entry.entry_id].get(CONF_PAIRED_USERS, {}))
-            cur_paired[contact_id] = {
-                "contact_id": contact_id,
-                "name": user_name,
-                "room_key": room_key,
-                "room_id": derive_room_id(contact_id, bot_id),
-            }
-            new_options = dict(entry.options)
-            new_options[CONF_PAIRED_USERS] = cur_paired
-            hass.config_entries.async_update_entry(entry, options=new_options)
-            hass.data[DOMAIN][entry.entry_id][CONF_PAIRED_USERS] = cur_paired
-            _LOGGER.info("ADLOS: Manually registered user '%s' (%s)", user_name, contact_id)
-
-    async def unregister_user(call: ServiceCall):
-        """Unregisters a user contact."""
-        contact_id = str(call.data.get("contact_id") or call.data.get("id") or "").strip()
-        if contact_id:
-            cur_paired = dict(hass.data[DOMAIN][entry.entry_id].get(CONF_PAIRED_USERS, {}))
-            cur_paired.pop(contact_id, None)
-            new_options = dict(entry.options)
-            new_options[CONF_PAIRED_USERS] = cur_paired
-            hass.config_entries.async_update_entry(entry, options=new_options)
-            hass.data[DOMAIN][entry.entry_id][CONF_PAIRED_USERS] = cur_paired
-            _LOGGER.info("ADLOS: Unregistered user contact ID: %s", contact_id)
-
     send_message_schema = vol.Schema({
         vol.Optional("message"): vol.Any(cv.string, None),
         vol.Optional("text"): vol.Any(cv.string, None),
@@ -801,22 +723,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("id"): vol.Any(cv.string, None),
     }, extra=vol.ALLOW_EXTRA)
 
-    register_user_schema = vol.Schema({
-        vol.Required("contact_id"): cv.string,
-        vol.Optional("name"): vol.Any(cv.string, None),
-        vol.Optional("room_key"): vol.Any(cv.string, None),
-    }, extra=vol.ALLOW_EXTRA)
-
-    unregister_user_schema = vol.Schema({
-        vol.Required("contact_id"): cv.string,
-    }, extra=vol.ALLOW_EXTRA)
-
-    # Register services exclusively under integration DOMAIN (chad_app)
+    # Register send_message service exclusively under integration DOMAIN (adlos)
     hass.services.async_register(DOMAIN, "send_message", send_message, schema=send_message_schema)
-    hass.services.async_register(DOMAIN, "send_photo", send_photo, schema=send_message_schema)
-    hass.services.async_register(DOMAIN, "send_audio", send_audio, schema=send_message_schema)
-    hass.services.async_register(DOMAIN, "register_user", register_user, schema=register_user_schema)
-    hass.services.async_register(DOMAIN, "unregister_user", unregister_user, schema=unregister_user_schema)
 
     # Start PocketBase background listener
     listener = PocketBaseListener(
@@ -883,8 +791,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN].pop(entry.entry_id, None)
     if not hass.data[DOMAIN]:
-        for service_name in ("send_message", "send_photo", "send_audio", "register_user", "unregister_user"):
-            if hass.services.has_service(DOMAIN, service_name):
-                hass.services.async_remove(DOMAIN, service_name)
+        if hass.services.has_service(DOMAIN, "send_message"):
+            hass.services.async_remove(DOMAIN, "send_message")
 
     return unload_ok

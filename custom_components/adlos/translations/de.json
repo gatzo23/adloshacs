@@ -37,11 +37,11 @@
   "services": {
     "send_message": {
       "name": "Nachricht senden",
-      "description": "Sendet eine Ende-zu-Ende verschlüsselte Nachricht oder Schnappschuss an Adlos-Nutzer.",
+      "description": "Sendet eine Ende-zu-Ende verschlüsselte Nachricht, Kamera-Schnappschuss, Bild und/oder Sprachnachricht an Adlos-Nutzer.",
       "fields": {
         "message": {
           "name": "Nachricht",
-          "description": "Der Haupttext der Nachricht."
+          "description": "Optionaler Haupttext der Nachricht."
         },
         "title": {
           "name": "Titel",
@@ -59,67 +59,21 @@
           "name": "Bildpfad / URL",
           "description": "Optionaler lokaler Pfad (z.B. /config/www/snapshot.jpg) oder URL."
         },
+        "audio": {
+          "name": "Audio Text, Dateipfad oder URL",
+          "description": "Klartext zum automatischen Vorlesen per Home Assistant TTS (z.B. 'Rauchmelder meldet Rauch'), lokaler Audio-Pfad oder URL."
+        },
+        "tts_entity": {
+          "name": "TTS-Entität",
+          "description": "Optionale Home Assistant TTS-Entität (z.B. tts.piper). Wenn leer, wird automatisch eine verfügbare TTS-Entität gewählt."
+        },
+        "language": {
+          "name": "TTS-Sprache",
+          "description": "Optionaler Sprachcode für TTS (z.B. de-DE oder de)."
+        },
         "encryption_key": {
           "name": "Verschlüsselungsschlüssel",
           "description": "Optionaler benutzerdefinierter Schlüssel."
-        }
-      }
-    },
-    "send_photo": {
-      "name": "Foto senden",
-      "description": "Sendet ein Ende-zu-Ende verschlüsseltes Foto an Adlos-Nutzer.",
-      "fields": {
-        "message": {
-          "name": "Bildunterschrift / Nachricht",
-          "description": "Optionaler Begleittext zum Foto."
-        },
-        "title": {
-          "name": "Titel",
-          "description": "Optionaler Titel für das Foto."
-        },
-        "camera": {
-          "name": "Kamera-Entität",
-          "description": "Optionale Kamera für automatischen Schnappschuss."
-        },
-        "path": {
-          "name": "Dateipfad",
-          "description": "Lokaler Pfad zur Bilddatei (z.B. /config/www/snapshot.jpg)."
-        },
-        "image": {
-          "name": "Bildpfad / URL",
-          "description": "Alternativer Parameter für Bildpfad."
-        },
-        "target": {
-          "name": "Empfänger",
-          "description": "Name, Kontakt-ID oder Raum."
-        }
-      }
-    },
-    "register_user": {
-      "name": "Nutzer registrieren",
-      "description": "Registriert eine Adlos Contact-ID manuell.",
-      "fields": {
-        "contact_id": {
-          "name": "Contact ID",
-          "description": "Die 15-stellige Adlos Contact-ID des Nutzers."
-        },
-        "name": {
-          "name": "Nutzername",
-          "description": "Optionaler Anzeigename des Nutzers."
-        },
-        "room_key": {
-          "name": "Raum-Schlüssel (E2EE)",
-          "description": "Optionaler Base64-AES-Schlüssel für Ende-zu-Ende-Verschlüsselung."
-        }
-      }
-    },
-    "unregister_user": {
-      "name": "Nutzer entfernen",
-      "description": "Entfernt einen gekoppelten Adlos-Nutzer.",
-      "fields": {
-        "contact_id": {
-          "name": "Contact ID",
-          "description": "Die zu entfernende Contact-ID."
         }
       }
     }

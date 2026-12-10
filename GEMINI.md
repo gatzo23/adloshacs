@@ -3,7 +3,7 @@
 Bei Versionserhöhungen oder Änderungen an der Home Assistant Integration (`custom_components`) MUSS immer der folgende vollständige Ablauf eingehalten werden:
 
 1. **Version synchronisieren**:
-   - `custom_components/chad_app/manifest.json`: Feld `"version"` auf die neue Versionsnummer setzen (z. B. `"2.0.1"`).
+   - `custom_components/adlos/manifest.json`: Feld `"version"` auf die neue Versionsnummer setzen (z. B. `"3.0.0"`).
    - Sicherstellen, dass ggf. zugehörige Tests aktualisiert werden und grün durchlaufen.
 
 2. **Git Commit**:
