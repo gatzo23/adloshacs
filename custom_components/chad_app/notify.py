@@ -77,6 +77,17 @@ class AdlosChadNotifyEntity(NotifyEntity):
         raw_image = data.get("image") or data.get("url") or data.get("path") or data.get("file_path")
         image_url = str(raw_image).strip() if raw_image and str(raw_image).strip() else None
 
+        raw_audio = data.get("audio") or data.get("audio_path")
+        audio_source = str(raw_audio).strip() if raw_audio and str(raw_audio).strip() else None
+
+        raw_tts = data.get("tts_entity") or data.get("tts")
+        tts_entity = str(raw_tts).strip() if raw_tts and str(raw_tts).strip() else None
+
+        raw_lang = data.get("language")
+        language = str(raw_lang).strip() if raw_lang and str(raw_lang).strip() else None
+
+        tts_options = data.get("options") if isinstance(data.get("options"), dict) else None
+
         call_data: dict = {
             "id": msg_id,
             "message": str(message or ""),
@@ -93,6 +104,14 @@ class AdlosChadNotifyEntity(NotifyEntity):
             call_data["path"] = image_url
         if camera_entity:
             call_data["camera"] = camera_entity
+        if audio_source:
+            call_data["audio"] = audio_source
+        if tts_entity:
+            call_data["tts_entity"] = tts_entity
+        if language:
+            call_data["language"] = language
+        if tts_options:
+            call_data["options"] = tts_options
 
         try:
             await self.hass.services.async_call(DOMAIN, "send_message", call_data)
@@ -133,6 +152,17 @@ class AdlosUserNotifyEntity(NotifyEntity):
         raw_image = data.get("image") or data.get("url") or data.get("path") or data.get("file_path")
         image_url = str(raw_image).strip() if raw_image and str(raw_image).strip() else None
 
+        raw_audio = data.get("audio") or data.get("audio_path")
+        audio_source = str(raw_audio).strip() if raw_audio and str(raw_audio).strip() else None
+
+        raw_tts = data.get("tts_entity") or data.get("tts")
+        tts_entity = str(raw_tts).strip() if raw_tts and str(raw_tts).strip() else None
+
+        raw_lang = data.get("language")
+        language = str(raw_lang).strip() if raw_lang and str(raw_lang).strip() else None
+
+        tts_options = data.get("options") if isinstance(data.get("options"), dict) else None
+
         call_data: dict = {
             "id": msg_id,
             "message": str(message or ""),
@@ -147,6 +177,14 @@ class AdlosUserNotifyEntity(NotifyEntity):
             call_data["path"] = image_url
         if camera_entity:
             call_data["camera"] = camera_entity
+        if audio_source:
+            call_data["audio"] = audio_source
+        if tts_entity:
+            call_data["tts_entity"] = tts_entity
+        if language:
+            call_data["language"] = language
+        if tts_options:
+            call_data["options"] = tts_options
 
         try:
             await self.hass.services.async_call(DOMAIN, "send_message", call_data)

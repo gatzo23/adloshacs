@@ -41,6 +41,28 @@ send_message:
       example: "/config/www/snapshot.jpg"
       selector:
         text: {}
+    audio:
+      name: Audio File Path or URL
+      description: "Optional local audio file path (/config/www/alarm.wav, /local/alarm.mp3) or HTTP(S) audio URL."
+      required: false
+      example: "/config/www/rauchmelder.wav"
+      selector:
+        text: {}
+    tts_entity:
+      name: TTS Entity
+      description: "Optional Home Assistant TTS entity (e.g. tts.piper) to synthesize the message directly into an encrypted voice message."
+      required: false
+      example: "tts.piper"
+      selector:
+        entity:
+          domain: tts
+    language:
+      name: TTS Language
+      description: "Optional language code for TTS synthesis (e.g. de-DE or de)."
+      required: false
+      example: "de-DE"
+      selector:
+        text: {}
     encryption_key:
       name: Encryption Key
       description: Optional custom AES encryption key override.
@@ -95,6 +117,54 @@ send_photo:
       description: "Optional recipient(s). If omitted, sends to all paired contacts."
       required: false
       example: "Kai"
+      selector:
+        text: {}
+
+send_audio:
+  name: Send audio via Adlos
+  description: Sends an end-to-end encrypted audio file (WAV, MP3, OGG, M4A) or Home Assistant TTS voice message to paired Adlos users.
+  fields:
+    audio:
+      name: Audio File Path or URL
+      description: "Local path (/config/www/alarm.wav, /local/alarm.mp3) or HTTP(S) URL of the audio file. Optional if tts_entity + message are provided."
+      required: false
+      example: "/config/www/rauchmelder.wav"
+      selector:
+        text: {}
+    tts_entity:
+      name: TTS Entity
+      description: "Optional Home Assistant TTS entity (e.g. tts.piper, tts.cloud) to speak the message text and send it as an audio message."
+      required: false
+      example: "tts.piper"
+      selector:
+        entity:
+          domain: tts
+    message:
+      name: Message / TTS Text
+      description: "Text to synthesize when using tts_entity, or optional description text for the audio message."
+      required: false
+      example: "Achtung! Rauchmelder im Flur meldet Rauch!"
+      selector:
+        text:
+          multiline: true
+    language:
+      name: TTS Language
+      description: "Optional language code for TTS synthesis (e.g. de-DE or de)."
+      required: false
+      example: "de-DE"
+      selector:
+        text: {}
+    target:
+      name: Target / Recipient(s)
+      description: "Optional recipient(s). Can be a paired user name (e.g. 'Kai'), a 15-character contact ID, or 'room:<id>'. If omitted, sends to all paired contacts."
+      required: false
+      example: "Kai"
+      selector:
+        text: {}
+    encryption_key:
+      name: Encryption Key
+      description: Optional custom AES encryption key override.
+      required: false
       selector:
         text: {}
 

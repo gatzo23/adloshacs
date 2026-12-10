@@ -1,7 +1,7 @@
 {
   "domain": "chad_app",
   "name": "Adlos",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "documentation": "https://github.com/gatzo23/adloshacs",
   "dependencies": [],
   "codeowners": ["@gatzo23"],

@@ -44,6 +44,18 @@ from .pocketbase_listener import PocketBaseListener, get_clean_base_url
 
 _LOGGER = logging.getLogger(__name__)
 
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".ogg", ".opus", ".m4a", ".aac", ".flac", ".webm")
+
+
+def _is_audio_file(filename: str | None, content_type: str | None = None) -> bool:
+    """Returns True if filename or MIME type indicates an audio file."""
+    if content_type and str(content_type).lower().startswith("audio/"):
+        return True
+    if filename:
+        clean = str(filename).lower().split("?", 1)[0].split("#", 1)[0]
+        return clean.endswith(AUDIO_EXTENSIONS)
+    return False
+
 
 def _read_file_bytes(file_path: str) -> bytes:
     """Synchronously reads bytes from a local file (must be executed in executor)."""
@@ -210,27 +222,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         content_type: str = "image/jpeg",
         custom_key: str | None = None,
         extra_fields: dict | None = None,
+        msg_type: str = "image",
     ) -> bool:
-        """Sends raw image/file bytes encrypted (or plaintext fallback) to PocketBase in RAM."""
+        """Sends raw image/audio/file bytes encrypted (or plaintext fallback) to PocketBase in RAM."""
         records_url = f"{server_url}/api/collections/messages/records"
         headers: dict[str, str] = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
+        resolved_type = msg_type or ("audio" if _is_audio_file(filename, content_type) else "image")
         key_bytes = _resolve_user_key_for_room(target_room, custom_key)
         encrypted_file_bytes = encrypt_bytes(raw_bytes, key_bytes) if key_bytes else raw_bytes
-        encrypted_text = encrypt_text(text, key_bytes) if (text and key_bytes) else (text or "")
+        effective_text = text or ("🎤 Sprachnachricht" if resolved_type == "audio" else "")
+        encrypted_text = encrypt_text(effective_text, key_bytes) if (effective_text and key_bytes) else effective_text
+
+        default_filename = "audio.wav" if resolved_type == "audio" else "snapshot.jpg"
+        default_content_type = "audio/wav" if resolved_type == "audio" else "image/jpeg"
 
         form_data = aiohttp.FormData()
         form_data.add_field("text", encrypted_text)
         form_data.add_field("sender", bot_name)
         form_data.add_field("room", target_room)
-        form_data.add_field("type", "image")
+        form_data.add_field("type", resolved_type)
         form_data.add_field(
             "file",
             encrypted_file_bytes,
-            filename=filename or "snapshot.jpg",
-            content_type="application/octet-stream" if key_bytes else (content_type or "image/jpeg"),
+            filename=filename or default_filename,
+            content_type="application/octet-stream" if key_bytes else (content_type or default_content_type),
         )
 
         try:
@@ -242,11 +260,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) as resp:
                 resp_text = await resp.text()
                 if resp.status in (200, 201, 204):
-                    _LOGGER.info("ADLOS: File sent successfully (HTTP %s) to room %s", resp.status, target_room)
+                    _LOGGER.info(
+                        "ADLOS: %s sent successfully (HTTP %s) to room %s",
+                        resolved_type.capitalize(),
+                        resp.status,
+                        target_room,
+                    )
                     return True
-                _LOGGER.error("ADLOS: Failed to send file to room %s (HTTP %s): %s", target_room, resp.status, resp_text)
+                _LOGGER.error(
+                    "ADLOS: Failed to send %s to room %s (HTTP %s): %s",
+                    resolved_type,
+                    target_room,
+                    resp.status,
+                    resp_text,
+                )
         except Exception as err:
-            _LOGGER.error("ADLOS: Exception sending file to room %s: %s", target_room, err)
+            _LOGGER.error("ADLOS: Exception sending %s to room %s: %s", resolved_type, target_room, err)
         return False
 
     async def _async_send_file_to_room(
@@ -255,6 +284,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         file_path: str,
         custom_key: str | None = None,
         extra_fields: dict | None = None,
+        msg_type: str | None = None,
     ) -> bool:
         """Reads a local file via executor and sends it encrypted to PocketBase."""
         resolved_path = _resolve_local_file_path(hass, file_path)
@@ -268,17 +298,80 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.error("ADLOS: Could not read file '%s': %s", resolved_path, err)
             return False
 
-        filename = os.path.basename(resolved_path) or "image.jpg"
+        filename = os.path.basename(resolved_path) or ("audio.wav" if msg_type == "audio" else "image.jpg")
         guessed_type, _ = mimetypes.guess_type(filename)
+        resolved_type = msg_type or ("audio" if _is_audio_file(filename, guessed_type) else "image")
+        default_content_type = "audio/wav" if resolved_type == "audio" else "image/jpeg"
         return await _async_send_bytes_to_room(
             target_room=target_room,
             text=text,
             raw_bytes=raw_bytes,
             filename=filename,
-            content_type=guessed_type or "image/jpeg",
+            content_type=guessed_type or default_content_type,
             custom_key=custom_key,
             extra_fields=extra_fields,
+            msg_type=resolved_type,
         )
+
+    async def _async_fetch_url_bytes(
+        url: str,
+        default_filename: str = "audio.wav",
+        default_content_type: str = "audio/wav",
+    ) -> tuple[bytes, str, str] | None:
+        """Downloads media bytes from an HTTP(S) URL."""
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status != 200:
+                    _LOGGER.error("ADLOS: Failed to download media URL '%s' (HTTP %s)", url, resp.status)
+                    return None
+                raw_bytes = await resp.read()
+                if not raw_bytes:
+                    _LOGGER.error("ADLOS: Downloaded media URL '%s' is empty", url)
+                    return None
+                url_path = url.split("?", 1)[0].split("#", 1)[0]
+                filename = os.path.basename(url_path) or default_filename
+                content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+                if not content_type:
+                    guessed, _ = mimetypes.guess_type(filename)
+                    content_type = guessed or default_content_type
+                return raw_bytes, filename, content_type
+        except Exception as err:
+            _LOGGER.error("ADLOS: Exception downloading media URL '%s': %s", url, err)
+            return None
+
+    async def _async_generate_tts_audio(
+        tts_entity: str,
+        message: str,
+        language: str | None = None,
+        options: dict | None = None,
+    ) -> tuple[bytes, str, str] | None:
+        """Generates TTS audio bytes in RAM using Home Assistant's TTS component."""
+        try:
+            from homeassistant.components.tts import (
+                async_get_media_source_audio,
+                generate_media_source_id,
+            )
+
+            media_source_id = generate_media_source_id(
+                hass,
+                message=message,
+                engine=tts_entity,
+                language=language,
+                options=options,
+            )
+            extension, audio_bytes = await async_get_media_source_audio(hass, media_source_id)
+            if not audio_bytes:
+                _LOGGER.error("ADLOS: TTS engine '%s' returned empty audio", tts_entity)
+                return None
+
+            ext = str(extension or "mp3").lstrip(".").lower()
+            filename = f"tts_{int(time.time())}.{ext}"
+            guessed, _ = mimetypes.guess_type(filename)
+            content_type = guessed or f"audio/{ext}"
+            return audio_bytes, filename, content_type
+        except Exception as err:
+            _LOGGER.error("ADLOS: Failed to generate TTS audio via '%s': %s", tts_entity, err)
+            return None
 
     def _parse_recipients(raw_input: Any) -> list[str]:
         """Parses various recipient formats into a list of strings."""
@@ -380,12 +473,109 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         custom_key = data.get("encryption_key") or extra_data.get("encryption_key")
         return target_rooms, text, file_path, custom_key
 
-    async def send_message(call: ServiceCall) -> None:
-        """Service to send message or photo to one or multiple recipients."""
+    async def send_message(call: ServiceCall, force_audio: bool = False) -> None:
+        """Service to send message, photo, or audio to one or multiple recipients."""
         target_rooms, text, file_path, custom_key = _extract_params(call)
 
         call_data = call.data
         extra_data = call_data.get("data") if isinstance(call_data.get("data"), dict) else {}
+
+        # Handle audio path / URL or TTS generation
+        raw_audio = (
+            call_data.get("audio")
+            or extra_data.get("audio")
+            or call_data.get("audio_path")
+            or extra_data.get("audio_path")
+        )
+        audio_source = str(raw_audio).strip() if raw_audio and str(raw_audio).strip() else None
+
+        raw_tts_entity = (
+            call_data.get("tts_entity")
+            or extra_data.get("tts_entity")
+            or call_data.get("tts")
+            or extra_data.get("tts")
+        )
+        tts_entity = str(raw_tts_entity).strip() if raw_tts_entity and str(raw_tts_entity).strip() else None
+
+        tts_language = call_data.get("language") or extra_data.get("language")
+        if tts_language:
+            tts_language = str(tts_language).strip() or None
+
+        tts_options = call_data.get("options") or extra_data.get("options")
+        if not isinstance(tts_options, dict):
+            tts_options = None
+
+        if force_audio and not audio_source and not tts_entity and file_path:
+            audio_source = file_path
+            file_path = None
+
+        audio_bytes: bytes | None = None
+        audio_filename = "audio.wav"
+        audio_content_type = "audio/wav"
+
+        if tts_entity:
+            if text:
+                tts_result = await _async_generate_tts_audio(
+                    tts_entity=tts_entity,
+                    message=text,
+                    language=tts_language,
+                    options=tts_options,
+                )
+                if tts_result is not None:
+                    audio_bytes, audio_filename, audio_content_type = tts_result
+            else:
+                _LOGGER.warning("ADLOS: tts_entity '%s' specified without message text", tts_entity)
+        elif audio_source:
+            if audio_source.startswith(("http://", "https://")):
+                fetched = await _async_fetch_url_bytes(
+                    audio_source,
+                    default_filename="audio.wav",
+                    default_content_type="audio/wav",
+                )
+                if fetched is not None:
+                    audio_bytes, audio_filename, audio_content_type = fetched
+            else:
+                resolved_audio_path = _resolve_local_file_path(hass, audio_source)
+                if resolved_audio_path and await hass.async_add_executor_job(os.path.exists, resolved_audio_path):
+                    tasks = [
+                        _async_send_file_to_room(
+                            room,
+                            text,
+                            resolved_audio_path,
+                            custom_key=custom_key,
+                            msg_type="audio",
+                        )
+                        for room in target_rooms
+                    ]
+                    if tasks:
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                    return
+                _LOGGER.error("ADLOS: Audio file does not exist: '%s'", audio_source)
+                if force_audio:
+                    return
+
+        if audio_bytes is not None:
+            tasks = [
+                _async_send_bytes_to_room(
+                    room,
+                    text,
+                    audio_bytes,
+                    filename=audio_filename,
+                    content_type=audio_content_type,
+                    custom_key=custom_key,
+                    msg_type="audio",
+                )
+                for room in target_rooms
+            ]
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            return
+
+        if force_audio:
+            _LOGGER.warning(
+                "ADLOS: send_audio called without valid audio file, URL, or tts_entity + message"
+            )
+            return
 
         # Handle camera snapshot
         camera_entity = (
@@ -429,7 +619,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if resolved_file_path and snapshot_bytes is None:
             local_file_exists = await hass.async_add_executor_job(os.path.exists, resolved_file_path)
             if not local_file_exists:
-                _LOGGER.warning("ADLOS: Image path '%s' does not exist, sending text only", resolved_file_path)
+                _LOGGER.warning("ADLOS: File path '%s' does not exist, sending text only", resolved_file_path)
 
         tasks = []
         for room in target_rooms:
@@ -442,6 +632,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         filename=snapshot_filename,
                         content_type=snapshot_content_type,
                         custom_key=custom_key,
+                        msg_type="image",
                     )
                 )
             elif resolved_file_path and local_file_exists:
@@ -455,6 +646,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def send_photo(call: ServiceCall):
         """Service alias to send photo."""
         await send_message(call)
+
+    async def send_audio(call: ServiceCall):
+        """Service to send an encrypted audio file or TTS voice message."""
+        await send_message(call, force_audio=True)
 
     async def register_user(call: ServiceCall):
         """Registers a user contact manually."""
@@ -497,6 +692,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("camera"): vol.Any(cv.string, None),
         vol.Optional("camera_entity"): vol.Any(cv.string, None),
         vol.Optional("image"): vol.Any(cv.string, None),
+        vol.Optional("audio"): vol.Any(cv.string, None),
+        vol.Optional("audio_path"): vol.Any(cv.string, None),
+        vol.Optional("tts_entity"): vol.Any(cv.string, None),
+        vol.Optional("tts"): vol.Any(cv.string, None),
+        vol.Optional("language"): vol.Any(cv.string, None),
+        vol.Optional("options"): vol.Any(dict, None),
         vol.Optional("path"): vol.Any(cv.string, None),
         vol.Optional("encryption_key"): vol.Any(cv.string, None),
         vol.Optional("id"): vol.Any(cv.string, None),
@@ -515,6 +716,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register services exclusively under integration DOMAIN (chad_app)
     hass.services.async_register(DOMAIN, "send_message", send_message, schema=send_message_schema)
     hass.services.async_register(DOMAIN, "send_photo", send_photo, schema=send_message_schema)
+    hass.services.async_register(DOMAIN, "send_audio", send_audio, schema=send_message_schema)
     hass.services.async_register(DOMAIN, "register_user", register_user, schema=register_user_schema)
     hass.services.async_register(DOMAIN, "unregister_user", unregister_user, schema=unregister_user_schema)
 
@@ -583,7 +785,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN].pop(entry.entry_id, None)
     if not hass.data[DOMAIN]:
-        for service_name in ("send_message", "send_photo", "register_user", "unregister_user"):
+        for service_name in ("send_message", "send_photo", "send_audio", "register_user", "unregister_user"):
             if hass.services.has_service(DOMAIN, service_name):
                 hass.services.async_remove(DOMAIN, service_name)
 
