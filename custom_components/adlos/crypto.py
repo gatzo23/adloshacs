@@ -1,15 +1,19 @@
 """Cryptographic and room derivation helpers for Adlos."""
 
 import os
-import re
 import base64
 import hashlib
 import logging
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.backends import default_backend
 
 _LOGGER = logging.getLogger(__name__)
+
+V2_TEXT_PREFIX = "v2:"
+V2_BINARY_MAGIC = b"ADG2"
+GCM_NONCE_SIZE = 12
 
 
 def derive_room_id(id1: str, id2: str) -> str:
@@ -25,16 +29,18 @@ def decode_key_bytes(key_input: str | bytes | None) -> bytes:
     if isinstance(key_input, bytes):
         if len(key_input) == 32:
             return key_input
-        # If not 32 bytes, hash it
         return hashlib.sha256(key_input).digest()
 
     raw_str = str(key_input).strip()
     if not raw_str:
         return b""
 
-    # Try URL-safe base64
+    # Try URL-safe base64 (padded or unpadded)
     try:
-        decoded = base64.urlsafe_b64decode(raw_str)
+        b64_url = raw_str
+        while len(b64_url) % 4 != 0:
+            b64_url += "="
+        decoded = base64.urlsafe_b64decode(b64_url)
         if len(decoded) == 32:
             return decoded
     except Exception:
@@ -55,8 +61,15 @@ def decode_key_bytes(key_input: str | bytes | None) -> bytes:
     return hashlib.sha256(raw_str.encode("utf-8")).digest()
 
 
+def _decode_b64_flexible(value: str) -> bytes:
+    s = value.strip().replace("-", "+").replace("_", "/")
+    while len(s) % 4 != 0:
+        s += "="
+    return base64.b64decode(s)
+
+
 def encrypt_text(plain_text: str, key: str | bytes | None) -> str:
-    """Encrypts plain text with AES-256-CBC and PKCS7 padding. Returns iv_base64:ciphertext_base64."""
+    """Encrypts plain text with authenticated AES-256-GCM (v2). Returns v2:<nonce_b64>:<ct_tag_b64>."""
     if not plain_text:
         return ""
 
@@ -65,39 +78,51 @@ def encrypt_text(plain_text: str, key: str | bytes | None) -> str:
         return plain_text
 
     try:
-        iv = os.urandom(16)
-        padder = padding.PKCS7(128).padder()
-        padded_data = padder.update(plain_text.encode("utf-8")) + padder.finalize()
-
-        cipher = Cipher(algorithms.AES(key_bytes), modes.CBC(iv), backend=default_backend())
-        encryptor = cipher.encryptor()
-        ciphertext = encryptor.update(padded_data) + encryptor.finalize()
-
-        iv_b64 = base64.b64encode(iv).decode("utf-8")
-        cipher_b64 = base64.b64encode(ciphertext).decode("utf-8")
-        return f"{iv_b64}:{cipher_b64}"
+        nonce = os.urandom(GCM_NONCE_SIZE)
+        ct_with_tag = AESGCM(key_bytes).encrypt(nonce, plain_text.encode("utf-8"), None)
+        nonce_b64 = base64.b64encode(nonce).decode("utf-8")
+        ct_b64 = base64.b64encode(ct_with_tag).decode("utf-8")
+        return f"{V2_TEXT_PREFIX}{nonce_b64}:{ct_b64}"
     except Exception as err:
         _LOGGER.error("ADLOS_CRYPTO: Text encryption failed: %s", err)
         return plain_text
 
 
 def decrypt_text(cipher_text: str, key: str | bytes | None) -> str:
-    """Decrypts iv_base64:ciphertext_base64 with AES-256-CBC and PKCS7 padding. Returns plain text."""
+    """Decrypts v2 AES-256-GCM (v2:<nonce>:<ct_tag>) or legacy v1 AES-256-CBC (<iv>:<ct>)."""
     if not cipher_text:
         return ""
 
     if ":" not in cipher_text:
-        # Not encrypted format
         return cipher_text
 
     key_bytes = decode_key_bytes(key)
     if not key_bytes or len(key_bytes) != 32:
         return cipher_text
 
+    trimmed = cipher_text.strip()
+
+    # 1. v2: AES-256-GCM (AEAD)
+    if trimmed.startswith(V2_TEXT_PREFIX):
+        try:
+            parts = trimmed.split(":")
+            if len(parts) != 3:
+                return cipher_text
+            nonce = _decode_b64_flexible(parts[1])
+            ct_with_tag = _decode_b64_flexible(parts[2])
+            if len(nonce) != GCM_NONCE_SIZE or len(ct_with_tag) < 16:
+                return cipher_text
+            plain_bytes = AESGCM(key_bytes).decrypt(nonce, ct_with_tag, None)
+            return plain_bytes.decode("utf-8")
+        except Exception as err:
+            _LOGGER.debug("ADLOS_CRYPTO: v2 GCM text decryption failed: %s", err)
+            return cipher_text
+
+    # 2. Legacy v1: AES-256-CBC
     try:
-        parts = cipher_text.split(":", 1)
-        iv = base64.b64decode(parts[0])
-        ct = base64.b64decode(parts[1])
+        parts = trimmed.split(":", 1)
+        iv = _decode_b64_flexible(parts[0])
+        ct = _decode_b64_flexible(parts[1])
 
         cipher = Cipher(algorithms.AES(key_bytes), modes.CBC(iv), backend=default_backend())
         decryptor = cipher.decryptor()
@@ -112,7 +137,7 @@ def decrypt_text(cipher_text: str, key: str | bytes | None) -> str:
 
 
 def encrypt_bytes(data_bytes: bytes, key: str | bytes | None) -> bytes:
-    """Encrypts raw file bytes using AES-256-CBC with PKCS7 padding. Output format: 16 bytes IV prefix + ciphertext bytes."""
+    """Encrypts raw file bytes using authenticated AES-256-GCM (v2): ADG2 + 12-byte nonce + ct + 16-byte tag."""
     if not data_bytes:
         return data_bytes
 
@@ -121,22 +146,16 @@ def encrypt_bytes(data_bytes: bytes, key: str | bytes | None) -> bytes:
         return data_bytes
 
     try:
-        iv = os.urandom(16)
-        padder = padding.PKCS7(128).padder()
-        padded_data = padder.update(data_bytes) + padder.finalize()
-
-        cipher = Cipher(algorithms.AES(key_bytes), modes.CBC(iv), backend=default_backend())
-        encryptor = cipher.encryptor()
-        ciphertext = encryptor.update(padded_data) + encryptor.finalize()
-
-        return iv + ciphertext
+        nonce = os.urandom(GCM_NONCE_SIZE)
+        ct_with_tag = AESGCM(key_bytes).encrypt(nonce, data_bytes, None)
+        return V2_BINARY_MAGIC + nonce + ct_with_tag
     except Exception as err:
         _LOGGER.error("ADLOS_CRYPTO: File byte encryption failed: %s", err)
         return data_bytes
 
 
 def decrypt_bytes(encrypted_bytes: bytes, key: str | bytes | None) -> bytes:
-    """Decrypts raw file bytes (16 bytes IV prefix + ciphertext bytes)."""
+    """Decrypts raw file bytes in v2 AES-256-GCM (ADG2 header) or legacy v1 AES-256-CBC format."""
     if not encrypted_bytes or len(encrypted_bytes) < 17:
         return encrypted_bytes
 
@@ -144,6 +163,20 @@ def decrypt_bytes(encrypted_bytes: bytes, key: str | bytes | None) -> bytes:
     if not key_bytes or len(key_bytes) != 32:
         return encrypted_bytes
 
+    # 1. v2: ADG2 + 12-byte nonce + ciphertext + 16-byte tag
+    if (
+        len(encrypted_bytes) >= len(V2_BINARY_MAGIC) + GCM_NONCE_SIZE + 16
+        and encrypted_bytes[:4] == V2_BINARY_MAGIC
+    ):
+        try:
+            nonce = encrypted_bytes[4 : 4 + GCM_NONCE_SIZE]
+            ct_with_tag = encrypted_bytes[4 + GCM_NONCE_SIZE :]
+            return AESGCM(key_bytes).decrypt(nonce, ct_with_tag, None)
+        except Exception as err:
+            _LOGGER.debug("ADLOS_CRYPTO: v2 GCM file byte decryption failed: %s", err)
+            return encrypted_bytes
+
+    # 2. Legacy v1: 16-byte IV + AES-256-CBC ciphertext
     try:
         iv = encrypted_bytes[:16]
         ct = encrypted_bytes[16:]
