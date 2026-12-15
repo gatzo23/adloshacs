@@ -189,13 +189,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if custom_key and str(custom_key).strip():
             return decode_key_bytes(custom_key)
 
-        # Check in paired users (support both '_' and '__' room derivations)
+        # Check in paired users (support both '_' and '__' room derivations, plus direct bot_id room)
         cur_users = hass.data[DOMAIN][entry.entry_id].get(CONF_PAIRED_USERS, {})
         for uid, uinfo in cur_users.items():
             if room_id in derive_all_room_ids(uid, bot_id) or room_id == uinfo.get("room_id"):
                 r_key = uinfo.get("room_key")
                 if r_key:
                     return decode_key_bytes(r_key)
+        if room_id == bot_id and len(cur_users) == 1:
+            only_user = next(iter(cur_users.values()))
+            if only_user.get("room_key"):
+                return decode_key_bytes(only_user["room_key"])
 
         return b""
 

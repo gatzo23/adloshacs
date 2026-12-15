@@ -217,4 +217,41 @@ def test_process_record_matches_single_and_double_underscore_room_ids():
         listener._handle_user_message.assert_awaited_once()
         assert listener._handle_user_message.call_args[0][2] == single_room
 
+        # Also match direct room == bot_id (e.g. "ha_07d3773f14d6")
+        listener._handle_user_message.reset_mock()
+        await listener._process_record({
+            "id": "rec_direct_bot_1",
+            "room": bot_id,
+            "sender": "Kai",
+            "type": "audio",
+            "text": "",
+            "file": "voice.wav",
+        })
+        listener._handle_user_message.assert_awaited_once()
+        assert listener._handle_user_message.call_args[0][2] == bot_id
+
     asyncio.run(_run())
+
+
+def test_prepare_pcm_for_stt_strips_wav_header_and_resamples():
+    import io
+    import struct
+    import wave
+
+    # Build a valid 48kHz stereo 16-bit WAV (0.1s = 4800 stereo frames)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(48000)
+        samples = [1000, -1000] * 4800  # stereo L/R
+        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+    wav_bytes = buf.getvalue()
+    assert wav_bytes[:4] == b"RIFF"
+
+    pcm, is_wav = PocketBaseListener._prepare_pcm_for_stt(wav_bytes, "voice.wav")
+    assert is_wav is True
+    assert not pcm.startswith(b"RIFF")
+    # 0.1s at 16000 Hz mono 16-bit = 1600 samples = 3200 bytes
+    assert len(pcm) == 3200

@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable
+import io
 import json
 import logging
+import struct
 from typing import Any
 from urllib.parse import urlsplit
+import wave
 
 import aiohttp
 
@@ -446,6 +449,18 @@ class PocketBaseListener:
                 matched_user = (uid, uinfo)
                 break
 
+        # Also accept direct messages addressed to bot_id itself (e.g. room == "ha_07d3773f14d6")
+        if matched_user is None and room == self.bot_id and paired_users:
+            sender_lower = sender.lower()
+            for uid, uinfo in paired_users.items():
+                uname = str(uinfo.get("name") or "").strip().lower()
+                if sender_lower and (sender_lower == uid.lower() or sender_lower == uname):
+                    matched_user = (uid, uinfo)
+                    break
+            if matched_user is None and len(paired_users) == 1:
+                uid, uinfo = next(iter(paired_users.items()))
+                matched_user = (uid, uinfo)
+
         if matched_user:
             self._mark_record_processed(record_id)
             await self._handle_user_message(record_id, matched_user, room, sender, raw_text, record)
@@ -565,6 +580,77 @@ class PocketBaseListener:
             _LOGGER.warning("ADLOS_PB: Exception downloading audio for record %s: %s", record_id, err)
             return None
 
+    @staticmethod
+    def _prepare_pcm_for_stt(audio_bytes: bytes, filename: str) -> tuple[bytes, bool]:
+        """Extracts raw 16kHz 16-bit mono PCM frames from a WAV file (stripping the RIFF header).
+
+        Returns (payload_bytes, is_wav_pcm). For non-WAV inputs (e.g. OGG/Opus), returns
+        the original bytes with is_wav_pcm=False.
+        """
+        if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+            with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+                nchannels = wf.getnchannels()
+                sampwidth = wf.getsampwidth()
+                framerate = wf.getframerate()
+                frames = wf.readframes(wf.getnframes())
+
+            if not frames:
+                return b"", True
+
+            # Decode to signed 16-bit mono sample list
+            if sampwidth == 2:
+                total_samples = len(frames) // 2
+                raw_samples = struct.unpack(f"<{total_samples}h", frames[: total_samples * 2])
+            elif sampwidth == 1:
+                raw_samples = tuple((b - 128) << 8 for b in frames)
+            else:
+                # 24-bit or 32-bit PCM fallback: take top 16 bits of each sample
+                step = sampwidth
+                count = len(frames) // step
+                vals = []
+                for i in range(count):
+                    chunk = frames[i * step : (i + 1) * step]
+                    vals.append(struct.unpack("<h", chunk[-2:])[0])
+                raw_samples = tuple(vals)
+
+            if nchannels > 1:
+                mono = []
+                for i in range(0, len(raw_samples) - nchannels + 1, nchannels):
+                    mono.append(sum(raw_samples[i : i + nchannels]) // nchannels)
+                samples = mono
+            else:
+                samples = list(raw_samples)
+
+            # Linear resampling to 16000 Hz if the recorder used another sample rate (e.g. 44100/48000 Hz)
+            target_rate = 16000
+            if framerate > 0 and framerate != target_rate and len(samples) > 1:
+                ratio = framerate / target_rate
+                new_len = max(1, int(len(samples) / ratio))
+                resampled = []
+                max_idx = len(samples) - 1
+                for i in range(new_len):
+                    pos = i * ratio
+                    idx = int(pos)
+                    frac = pos - idx
+                    if idx >= max_idx:
+                        resampled.append(samples[max_idx])
+                    else:
+                        val = int(samples[idx] * (1.0 - frac) + samples[idx + 1] * frac)
+                        resampled.append(max(-32768, min(32767, val)))
+                samples = resampled
+
+            pcm_bytes = struct.pack(f"<{len(samples)}h", *samples)
+            _LOGGER.info(
+                "ADLOS_PB: Prepared WAV->PCM for STT (orig=%dHz/%dch/%dbit, pcm=%d bytes)",
+                framerate,
+                nchannels,
+                sampwidth * 8,
+                len(pcm_bytes),
+            )
+            return pcm_bytes, True
+
+        return audio_bytes, False
+
     async def _transcribe_audio(
         self,
         audio_bytes: bytes,
@@ -606,12 +692,24 @@ class PocketBaseListener:
             if entity is None:
                 return None, False
 
+            stream_bytes, is_wav_pcm = self._prepare_pcm_for_stt(audio_bytes, filename)
+            if not stream_bytes:
+                _LOGGER.warning("ADLOS_PB: Empty audio payload after WAV/PCM preparation for %s", filename)
+                return None, True
+
             fname = (filename or "").lower()
-            audio_format = ha_stt.AudioFormats.OGG
-            audio_codec = ha_stt.AudioCodecs.OPUS
-            if fname.endswith(".wav"):
+            if is_wav_pcm or fname.endswith(".wav"):
+                if not is_wav_pcm:
+                    _LOGGER.warning(
+                        "ADLOS_PB: Audio file %s does not have a valid RIFF/WAVE header (possible room_key mismatch; first 4 bytes=%r)",
+                        filename,
+                        audio_bytes[:4],
+                    )
                 audio_format = ha_stt.AudioFormats.WAV
                 audio_codec = ha_stt.AudioCodecs.PCM
+            else:
+                audio_format = ha_stt.AudioFormats.OGG
+                audio_codec = ha_stt.AudioCodecs.OPUS
 
             lang = getattr(getattr(self.hass, "config", None), "language", None) or "de"
             metadata = ha_stt.SpeechMetadata(
@@ -625,12 +723,17 @@ class PocketBaseListener:
 
             async def _audio_stream():
                 chunk_size = 4096
-                for idx in range(0, len(audio_bytes), chunk_size):
-                    yield audio_bytes[idx:idx + chunk_size]
+                for idx in range(0, len(stream_bytes), chunk_size):
+                    yield stream_bytes[idx:idx + chunk_size]
 
             result = await entity.async_process_audio_stream(metadata, _audio_stream())
             if result and getattr(result, "text", None):
                 return str(result.text).strip(), True
+            _LOGGER.warning(
+                "ADLOS_PB: STT entity '%s' returned empty transcript (result=%s)",
+                chosen_entity_id,
+                getattr(result, "result", None),
+            )
             return None, True
         except Exception as err:
             _LOGGER.warning("ADLOS_PB: STT transcription via '%s' failed: %s", chosen_entity_id, err)
