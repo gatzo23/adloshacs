@@ -1,0 +1,72 @@
+blueprint:
+  name: "Adlos: Waschmaschine / Trockner fertig"
+  description: >
+    Erkennt über einen Leistungssensor (Watt), wenn Waschmaschine, Trockner oder
+    Spülmaschine fertig ist, und sendet eine E2EE-Benachrichtigung über Adlos.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/appliance_finished.yaml
+  input:
+    power_sensor:
+      name: Leistungssensor (Watt)
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    appliance_name:
+      name: Gerätename
+      default: "Waschmaschine"
+      selector:
+        text: {}
+    start_threshold_w:
+      name: Start-Schwelle (Watt, ab der das Gerät als laufend gilt)
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 2000
+          unit_of_measurement: W
+    finish_threshold_w:
+      name: Ende-Schwelle (Watt, unter der das Gerät als fertig gilt)
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 500
+          unit_of_measurement: W
+    finish_duration_minutes:
+      name: Wartezeit unter Ende-Schwelle (Minuten)
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: min
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+max_exceeded: silent
+
+trigger:
+  - trigger: numeric_state
+    entity_id: !input power_sensor
+    above: !input start_threshold_w
+
+variables:
+  device_label: !input appliance_name
+
+action:
+  - wait_for_trigger:
+      - trigger: numeric_state
+        entity_id: !input power_sensor
+        below: !input finish_threshold_w
+        for:
+          minutes: !input finish_duration_minutes
+  - action: adlos.send_message
+    data:
+      title: "🧺 {{ device_label }} ist fertig!"
+      message: "{{ device_label }} hat den Durchlauf um {{ now().strftime('%H:%M') }} Uhr beendet."
+      target: !input target

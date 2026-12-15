@@ -1,0 +1,59 @@
+blueprint:
+  name: "Adlos: Türklingel / Bewegung mit Kamera-Snapshot"
+  description: >
+    Sendet bei Klingeln oder Bewegungserkennung sofort ein Ende-zu-Ende-verschlüsseltes
+    Live-Kamera-Foto über Adlos sowie optionale Schnellaktionen im Text (z. B. Tür öffnen).
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/doorbell_camera_snapshot.yaml
+  input:
+    trigger_entity:
+      name: Auslöser (Klingel oder Bewegungsmelder)
+      selector:
+        entity:
+          domain: binary_sensor
+    camera_entity:
+      name: Kamera für Live-Snapshot
+      selector:
+        entity:
+          domain: camera
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+    title:
+      name: Titel der Benachrichtigung
+      default: "🔔 Bewegung / Klingel an der Haustür"
+      selector:
+        text: {}
+    action_hints:
+      name: Aktionshinweise / Befehle im Chat (optional)
+      default: "Antworte z. B. mit 'Haustür öffnen' oder 'Licht Eingang an'."
+      selector:
+        text: {}
+    cooldown_seconds:
+      name: Cooldown zwischen Benachrichtigungen (Sekunden)
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 600
+          unit_of_measurement: s
+
+mode: single
+max_exceeded: silent
+
+trigger:
+  - trigger: state
+    entity_id: !input trigger_entity
+    to: "on"
+
+action:
+  - action: adlos.send_message
+    data:
+      title: !input title
+      message: !input action_hints
+      camera: !input camera_entity
+      target: !input target
+  - delay:
+      seconds: !input cooldown_seconds

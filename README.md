@@ -6,9 +6,10 @@ Home Assistant verhält sich dabei für dich exakt wie ein normaler menschlicher
 - 📱 **QR-Code Pairing in 3 Sekunden**: In Home Assistant wird ein QR-Code angezeigt. In der Adlos-App einfach auf *Kontakt hinzufügen -> QR-Code scannen* tippen.
 - 🤝 **Automatischer Handshake**: Die App und Home Assistant tauschen automatisch über die zentrale PocketBase-Relay-Instanz den symmetrischen E2EE-Schlüssel aus.
 - ⚡ **Sofortiger FCM-Push**: Nachrichten und Schnappschüsse wecken dein Smartphone auch im tiefsten Schlaf innerhalb von 1–2 Sekunden zuverlässig auf.
-- 💬 **Bidirektionaler Chat (Home Assistant Assist)**: Schreibe Home Assistant im Adlos-Chat Befehle (*"Schalte das Wohnzimmerlicht aus"* oder *"Wie warm ist es draußen?"*). Home Assistant antwortet dir direkt im Chat!
+- 💬 **Bidirektionaler Chat & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)**: Schreibe oder sprich Home Assistant im Adlos-Chat Befehle (*„Schalte das Wohnzimmerlicht aus“* oder *„Wie warm ist es draußen?“*). Sprachnachrichten werden über Home Assistant STT (z. B. Whisper) transkribiert, an Assist übergeben und per TTS als verschlüsselte Sprachantwort (oder Text-Fallback) zurückgesendet!
 - 🧹 **Ephemeral Relay**: Nachrichten und Handshake-Datensätze werden sofort nach Empfang gelöscht – keine dauerhafte Speicherung auf dem Relay-Server.
-- 🔒 **Ende-zu-Ende-Verschlüsselung**: Nachrichten und Medien werden vor der Übertragung lokal mit AES-256-CBC verschlüsselt.
+- 🔒 **Ende-zu-Ende-Verschlüsselung**: Nachrichten und Medien werden vor der Übertragung lokal mit authentifiziertem **AES-256-GCM (v2)** verschlüsselt (inkl. Legacy-v1-Kompatibilität).
+- 🧩 **5 fertige Home-Assistant-Blueprints**: Direkt importierbar für Türklingel/Kamera, Rauch-/Wasseralarm mit `urgent: true` + TTS, Waschmaschine fertig, Einbruchsalarm und morgendliches Haus-Briefing.
 
 ---
 
@@ -117,9 +118,27 @@ data:
 
 ---
 
-## 💬 Chatten mit Home Assistant (Assist)
+## 💬 Chatten & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)
 
-Du kannst Home Assistant jederzeit im Adlos-Chat Nachrichten schreiben. Eingehende Nachrichten werden über Home Assistants Sprachassistenten (**Home Assistant Assist**) verarbeitet und beantwortet.
+Du kannst Home Assistant jederzeit im Adlos-Chat **Text- oder Sprachnachrichten** senden:
+- **Textnachrichten** werden direkt an **Home Assistant Assist** übergeben und als verschlüsselte Textantwort zurückgesendet.
+- **Sprachnachrichten** werden automatisch entschlüsselt, über einen in Home Assistant konfigurierten STT-Dienst (z. B. Whisper / Faster-Whisper / Nabu Casa) transkribiert, an **Assist** übergeben und per TTS als **verschlüsselte Sprachantwort** (mit Autoplay – oder als Text-Fallback, falls kein TTS eingerichtet ist) zurückgeschickt.
+
+---
+
+## 🧩 Fertige Home-Assistant-Blueprints
+
+Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/tree/master/blueprints/automation/adlos) stehen 5 sofort nutzbare Blueprints bereit:
+
+| Blueprint | Beschreibung |
+| --- | --- |
+| [`doorbell_camera_snapshot.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/doorbell_camera_snapshot.yaml) | 🔔 Türklingel / Bewegung mit verschlüsseltem Live-Kamera-Snapshot & Aktionshinweisen |
+| [`critical_alarm_urgent_tts.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/critical_alarm_urgent_tts.yaml) | 🚨 Kritischer Alarm (Rauch-/Wassermelder) mit `urgent: true` + automatischem TTS |
+| [`appliance_finished.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/appliance_finished.yaml) | 🧺 Waschmaschine / Trockner fertig (über Leistungssensor in Watt) |
+| [`away_intrusion_alert.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/away_intrusion_alert.yaml) | 🛡️ Abwesenheits- / Einbruchsalarm mit Snapshot & optionalem Urgent-TTS |
+| [`morning_home_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/morning_home_briefing.yaml) | ☀️ Morgendliches Haus-Briefing (Wetter, offene Fenster/Türen, schwache Batterien) |
+
+---
 
 Zusätzlich feuert die Integration bei jeder eingehenden Nachricht das Event:
 - **Event-Typ:** `adlos_message_received`
@@ -129,7 +148,8 @@ Zusätzlich feuert die Integration bei jeder eingehenden Nachricht das Event:
     "user_id": "<ADLOS_KONTAKT_ID>",
     "user_name": "<NUTZERNAME>",
     "room": "<RAUM_ID>",
-    "text": "<NACHRICHTENTEXT>"
+    "text": "<NACHRICHTENTEXT>",
+    "is_voice": false
   }
   ```
 

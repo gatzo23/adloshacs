@@ -1,0 +1,60 @@
+blueprint:
+  name: "Adlos: Kritischer Alarm (Rauch-/Wassermelder) mit Urgent-TTS"
+  description: >
+    Sendet bei Auslösung eines Rauch-, Wasser-, Gas- oder CO-Melders sofort eine
+    dringende Ende-zu-Ende-verschlüsselte Sprach- und Textwarnung (urgent: true,
+    autoplay: true) an alle oder ausgewählte Adlos-Nutzer.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/critical_alarm_urgent_tts.yaml
+  input:
+    alarm_sensors:
+      name: Alarm-Sensoren (Rauch, Wasser, Gas, CO)
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+    tts_entity:
+      name: TTS-Entity (optional, leer = automatisch)
+      default: ""
+      selector:
+        entity:
+          domain: tts
+    language:
+      name: Sprache für TTS
+      default: "de-DE"
+      selector:
+        text: {}
+    spoken_prefix:
+      name: Gesprochener Alarmtext-Präfix
+      default: "Achtung! Kritischer Alarm ausgelöst von"
+      selector:
+        text: {}
+
+mode: queued
+max: 10
+
+trigger:
+  - trigger: state
+    entity_id: !input alarm_sensors
+    to: "on"
+
+variables:
+  sensor_name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+  prefix: !input spoken_prefix
+
+action:
+  - action: adlos.send_message
+    data:
+      title: "🚨 KRITISCHER ALARM: {{ sensor_name }}"
+      message: "Sensor {{ sensor_name }} ({{ trigger.entity_id }}) hat um {{ now().strftime('%H:%M:%S') }} ausgelöst!"
+      audio: "{{ prefix }} {{ sensor_name }}. Bitte sofort prüfen!"
+      urgent: true
+      autoplay: true
+      tts_entity: !input tts_entity
+      language: !input language
+      target: !input target

@@ -1,0 +1,74 @@
+blueprint:
+  name: "Adlos: Morgendliches Haus-Briefing"
+  description: >
+    Sendet täglich zur gewählten Uhrzeit eine kompakte E2EE-Übersicht über Wetter,
+    offene Fenster/Türen und schwache Batterien direkt in den Adlos-Chat.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/morning_home_briefing.yaml
+  input:
+    briefing_time:
+      name: Uhrzeit für das tägliche Briefing
+      default: "07:30:00"
+      selector:
+        time: {}
+    weather_entity:
+      name: Wetter-Entity (optional)
+      default: ""
+      selector:
+        entity:
+          domain: weather
+    battery_threshold:
+      name: Batteriewarnung ab Prozent (<=)
+      default: 20
+      selector:
+        number:
+          min: 5
+          max: 50
+          unit_of_measurement: "%"
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+
+trigger:
+  - trigger: time
+    at: !input briefing_time
+
+variables:
+  weather_ent: !input weather_entity
+  bat_limit: !input battery_threshold
+
+action:
+  - action: adlos.send_message
+    data:
+      title: "☀️ Guten Morgen – Haus-Briefing ({{ now().strftime('%d.%m.%Y') }})"
+      message: >-
+        {%- if weather_ent and states(weather_ent) not in ['unknown', 'unavailable'] -%}
+        🌤️ Wetter: {{ states(weather_ent) }} ({{ state_attr(weather_ent, 'temperature') }} °C)
+        {%- else -%}
+        🌤️ Wetter: nicht konfiguriert
+        {%- endif %}
+
+        {% set open_doors = states.binary_sensor
+          | selectattr('attributes.device_class', 'defined')
+          | selectattr('attributes.device_class', 'in', ['window', 'door', 'garage_door'])
+          | selectattr('state', 'eq', 'on')
+          | map(attribute='name') | list %}
+        🪟 Offene Fenster/Türen ({{ open_doors | count }}): {{ open_doors | join(', ') if open_doors else 'Alle geschlossen ✅' }}
+
+        {% set low_bats = states.sensor
+          | selectattr('attributes.device_class', 'defined')
+          | selectattr('attributes.device_class', 'eq', 'battery')
+          | selectattr('state', 'is_number')
+          | list %}
+        {% set ns = namespace(items=[]) %}
+        {% for s in low_bats %}
+          {% if s.state | float(100) <= bat_limit | float(20) %}
+            {% set ns.items = ns.items + [s.name ~ ' (' ~ s.state ~ '%)'] %}
+          {% endif %}
+        {% endfor %}
+        🔋 Schwache Batterien (≤{{ bat_limit }}%): {{ ns.items | join(', ') if ns.items else 'Alle OK ✅' }}
+      target: !input target

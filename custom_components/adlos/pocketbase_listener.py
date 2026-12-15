@@ -34,8 +34,11 @@ from .const import (
 from .crypto import (
     derive_room_id,
     decrypt_text,
+    decrypt_bytes,
     encrypt_text,
 )
+
+AUDIO_EXTENSIONS = (".m4a", ".mp3", ".ogg", ".oga", ".opus", ".wav", ".aac", ".webm", ".flac", ".amr")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,11 +87,13 @@ class PocketBaseListener:
         entry: ConfigEntry,
         session: aiohttp.ClientSession,
         send_callback: Callable[[str, str, str | None], Any] | None = None,
+        send_voice_callback: Callable[[str, str, str | None], Any] | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.session = session
         self.send_callback = send_callback
+        self.send_voice_callback = send_voice_callback
 
         self._running = False
         self._sse_connected = False
@@ -505,6 +510,118 @@ class PocketBaseListener:
 
         return True
 
+    @staticmethod
+    def _is_audio_record(msg_type: str, filename: str) -> bool:
+        if (msg_type or "").strip().lower() == "audio":
+            return True
+        fname = (filename or "").strip().lower()
+        return any(fname.endswith(ext) for ext in AUDIO_EXTENSIONS)
+
+    async def _download_and_decrypt_file(
+        self,
+        record_id: str,
+        filename: str,
+        room_key: str | None,
+    ) -> bytes | None:
+        """Downloads an encrypted attachment from PocketBase and decrypts it in RAM."""
+        if not record_id or not filename:
+            return None
+        file_url = f"{self.server_url}/api/files/messages/{record_id}/{filename}"
+        headers: dict[str, str] = {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        try:
+            async with self.session.get(
+                file_url,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                if resp.status != 200:
+                    _LOGGER.warning("ADLOS_PB: Audio download failed (HTTP %s) for record %s", resp.status, record_id)
+                    return None
+                raw_bytes = await resp.read()
+                if not raw_bytes:
+                    return None
+                if room_key:
+                    return decrypt_bytes(raw_bytes, room_key)
+                return raw_bytes
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            _LOGGER.warning("ADLOS_PB: Exception downloading audio for record %s: %s", record_id, err)
+            return None
+
+    async def _transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        filename: str,
+    ) -> tuple[str | None, bool]:
+        """Transcribes incoming voice bytes using an available Home Assistant STT entity.
+
+        Returns (transcript, stt_available).
+        """
+        try:
+            stt_entities = list(self.hass.states.async_entity_ids("stt"))
+        except Exception:
+            stt_entities = []
+
+        if not stt_entities:
+            return None, False
+
+        available: list[str] = []
+        for ent_id in stt_entities:
+            st = self.hass.states.get(ent_id)
+            if getattr(st, "state", None) not in ("unavailable", "unknown"):
+                available.append(ent_id)
+        candidates = available or stt_entities
+
+        chosen_entity_id = candidates[0]
+        for preferred in ("whisper", "faster_whisper", "home_assistant_cloud", "cloud"):
+            for ent_id in candidates:
+                if preferred in ent_id.lower():
+                    chosen_entity_id = ent_id
+                    break
+            else:
+                continue
+            break
+
+        try:
+            from homeassistant.components import stt as ha_stt
+
+            entity = ha_stt.async_get_speech_to_text_entity(self.hass, chosen_entity_id)
+            if entity is None:
+                return None, False
+
+            fname = (filename or "").lower()
+            audio_format = ha_stt.AudioFormats.OGG
+            audio_codec = ha_stt.AudioCodecs.OPUS
+            if fname.endswith(".wav"):
+                audio_format = ha_stt.AudioFormats.WAV
+                audio_codec = ha_stt.AudioCodecs.PCM
+
+            lang = getattr(getattr(self.hass, "config", None), "language", None) or "de"
+            metadata = ha_stt.SpeechMetadata(
+                language=lang,
+                format=audio_format,
+                codec=audio_codec,
+                bit_rate=ha_stt.AudioBitRates.BITRATE_16,
+                sample_rate=ha_stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=ha_stt.AudioChannels.CHANNEL_MONO,
+            )
+
+            async def _audio_stream():
+                chunk_size = 4096
+                for idx in range(0, len(audio_bytes), chunk_size):
+                    yield audio_bytes[idx:idx + chunk_size]
+
+            result = await entity.async_process_audio_stream(metadata, _audio_stream())
+            if result and getattr(result, "text", None):
+                return str(result.text).strip(), True
+            return None, True
+        except Exception as err:
+            _LOGGER.warning("ADLOS_PB: STT transcription via '%s' failed: %s", chosen_entity_id, err)
+            return None, True
+
     async def _handle_user_message(
         self,
         record_id: str,
@@ -514,19 +631,73 @@ class PocketBaseListener:
         raw_text: str,
         raw_record: dict,
     ) -> None:
-        """Processes an incoming chat message from a paired user."""
+        """Processes an incoming chat or voice message from a paired user."""
         user_id, uinfo = matched_user
         user_name = uinfo.get("name") or sender or user_id
         room_key = uinfo.get("room_key")
 
+        msg_type = str(raw_record.get("type") or "").strip()
+        filename = str(raw_record.get("file") or "").strip()
+        is_voice = bool(filename) and self._is_audio_record(msg_type, filename)
+
         # 1. Decrypt text if encrypted
         decrypted_text = decrypt_text(raw_text, room_key) if room_key else raw_text
-        _LOGGER.info("ADLOS_PB: Incoming message from %s in %s: %s", user_name, room, decrypted_text)
+
+        # 1b. Voice-to-Assist: download & decrypt audio BEFORE deleting ephemeral record
+        audio_bytes: bytes | None = None
+        if is_voice:
+            audio_bytes = await self._download_and_decrypt_file(record_id, filename, room_key)
+
+        _LOGGER.info("ADLOS_PB: Incoming %s from %s in %s: %s", "voice" if is_voice else "message", user_name, room, decrypted_text)
 
         # 2. Ephemeral relay: delete record from PocketBase immediately
         await self._delete_record(record_id)
 
-        # 3. Fire HA event
+        if is_voice:
+            transcript: str | None = None
+            stt_available = False
+            if audio_bytes:
+                transcript, stt_available = await self._transcribe_audio(audio_bytes, filename)
+
+            effective_text = transcript or ""
+            self.hass.bus.async_fire(
+                EVENT_ADLOS_MESSAGE_RECEIVED,
+                {
+                    "user_id": user_id,
+                    "user_name": user_name,
+                    "room": room,
+                    "text": effective_text or decrypted_text,
+                    "is_voice": True,
+                    "transcript": transcript,
+                    "record": raw_record,
+                },
+            )
+
+            if not stt_available:
+                if self.send_callback:
+                    await self.send_callback(
+                        room,
+                        "🎙️ Sprachnachricht empfangen – in Home Assistant ist aktuell kein STT-Dienst (z. B. Whisper) konfiguriert.",
+                        room_key,
+                    )
+                return
+
+            if not transcript:
+                if self.send_callback:
+                    await self.send_callback(
+                        room,
+                        "🎙️ Sprachnachricht konnte leider nicht verstanden werden. Bitte erneut versuchen.",
+                        room_key,
+                    )
+                return
+
+            _LOGGER.info("ADLOS_PB: Voice-to-Assist transcript from %s: %s", user_name, transcript)
+            await self._process_conversation(
+                room, user_id, user_name, transcript, room_key, reply_as_voice=True
+            )
+            return
+
+        # 3. Fire HA event for text messages
         self.hass.bus.async_fire(
             EVENT_ADLOS_MESSAGE_RECEIVED,
             {
@@ -534,6 +705,7 @@ class PocketBaseListener:
                 "user_name": user_name,
                 "room": room,
                 "text": decrypted_text,
+                "is_voice": False,
                 "record": raw_record,
             },
         )
@@ -548,8 +720,9 @@ class PocketBaseListener:
         user_name: str,
         text: str,
         room_key: str | None,
+        reply_as_voice: bool = False,
     ) -> None:
-        """Sends user message to HA Conversation agent and returns answer back to Adlos."""
+        """Sends user message to HA Conversation agent and returns answer (text or TTS voice) back to Adlos."""
         if not text:
             return
 
@@ -574,9 +747,12 @@ class PocketBaseListener:
                     if isinstance(speech, dict):
                         response_text = speech.get("plain", {}).get("speech")
 
-                if response_text and self.send_callback:
+                if response_text:
                     _LOGGER.info("ADLOS_PB: Assist response: %s", response_text)
-                    await self.send_callback(room, response_text, room_key)
+                    if reply_as_voice and self.send_voice_callback:
+                        await self.send_voice_callback(room, response_text, room_key)
+                    elif self.send_callback:
+                        await self.send_callback(room, response_text, room_key)
         except Exception as err:
             _LOGGER.debug("ADLOS_PB: Conversation processing error (Assist may not be configured): %s", err)
 

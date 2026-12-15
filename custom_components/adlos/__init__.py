@@ -755,12 +755,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register send_message service exclusively under integration DOMAIN (adlos)
     hass.services.async_register(DOMAIN, "send_message", send_message, schema=send_message_schema)
 
+    async def _async_send_voice_reply_to_room(
+        target_room: str,
+        reply_text: str,
+        custom_key: str | None = None,
+    ) -> bool:
+        """Sends an Assist reply as encrypted TTS audio (with automatic text fallback)."""
+        tts_ent = _resolve_default_tts_entity()
+        if tts_ent:
+            tts_lang = getattr(getattr(hass, "config", None), "language", None) or "de"
+            generated = await _async_generate_tts_audio(tts_ent, reply_text, language=tts_lang)
+            if generated:
+                audio_bytes, filename, content_type = generated
+                audio_caption = json.dumps({
+                    "caption": reply_text,
+                    "autoplay": True,
+                    "urgent": False,
+                })
+                return await _async_send_bytes_to_room(
+                    target_room,
+                    audio_caption,
+                    audio_bytes,
+                    filename=filename,
+                    content_type=content_type,
+                    custom_key=custom_key,
+                    msg_type="audio",
+                )
+        return await _async_send_text_to_room(target_room, reply_text, custom_key)
+
     # Start PocketBase background listener
     listener = PocketBaseListener(
         hass=hass,
         entry=entry,
         session=session,
         send_callback=_async_send_text_to_room,
+        send_voice_callback=_async_send_voice_reply_to_room,
     )
     hass.data[DOMAIN][entry.entry_id]["listener"] = listener
     await listener.start()

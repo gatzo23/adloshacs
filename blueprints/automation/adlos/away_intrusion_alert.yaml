@@ -1,0 +1,72 @@
+blueprint:
+  name: "Adlos: Abwesenheits- & Einbruchsalarm mit Snapshot"
+  description: >
+    Überwacht Tür-, Fenster- oder Bewegungsmelder, wenn niemand zu Hause ist (Zone home == 0),
+    und sendet sofort einen dringenden Adlos-Alarm inklusive Kamera-Snapshot.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/away_intrusion_alert.yaml
+  input:
+    security_sensors:
+      name: Tür-, Fenster- oder Bewegungsmelder
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    camera_entity:
+      name: Kamera für sofortigen Snapshot (optional)
+      default: ""
+      selector:
+        entity:
+          domain: camera
+    home_zone:
+      name: Zuhause-Zone (Anzahl anwesender Personen muss 0 sein)
+      default: zone.home
+      selector:
+        entity:
+          domain: zone
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+    send_urgent_tts:
+      name: "Zusätzlich dringende TTS-Sprachwarnung (urgent: true) senden"
+      default: true
+      selector:
+        boolean: {}
+
+mode: queued
+max: 10
+
+trigger:
+  - trigger: state
+    entity_id: !input security_sensors
+    to: "on"
+
+condition:
+  - condition: numeric_state
+    entity_id: !input home_zone
+    below: 1
+
+variables:
+  sensor_name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+  cam: !input camera_entity
+  use_tts: !input send_urgent_tts
+
+action:
+  - action: adlos.send_message
+    data:
+      title: "🚨 Einbruchsalarm (Abwesenheit): {{ sensor_name }}"
+      message: "Bewegung/Öffnung erkannt bei {{ sensor_name }} um {{ now().strftime('%H:%M:%S') }} Uhr – niemand zu Hause!"
+      camera: "{{ cam if cam else '' }}"
+      target: !input target
+  - if:
+      - condition: template
+        value_template: "{{ use_tts }}"
+    then:
+      - action: adlos.send_message
+        data:
+          audio: "Achtung! Abwesenheitsalarm ausgelöst von {{ sensor_name }}."
+          urgent: true
+          autoplay: true
+          target: !input target
