@@ -764,11 +764,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         reply_text: str,
         custom_key: str | None = None,
     ) -> bool:
-        """Sends an Assist reply as encrypted TTS audio (with automatic text fallback)."""
-        tts_ent = _resolve_default_tts_entity()
+        """Sends an Assist reply as encrypted TTS audio using the preferred Assist pipeline (with text fallback)."""
+        tts_ent: str | None = None
+        tts_lang: str | None = None
+        tts_options: dict | None = None
+        try:
+            from homeassistant.components import assist_pipeline
+            pipeline = assist_pipeline.async_get_pipeline(hass)
+            if pipeline and getattr(pipeline, "tts_engine", None):
+                tts_ent = str(pipeline.tts_engine).strip()
+                tts_lang = getattr(pipeline, "tts_language", None) or getattr(pipeline, "language", None)
+                voice = getattr(pipeline, "tts_voice", None)
+                if voice:
+                    tts_options = {"voice": voice}
+        except Exception:
+            pass
+
+        if not tts_ent:
+            tts_ent = _resolve_default_tts_entity()
+        if not tts_lang:
+            tts_lang = getattr(getattr(hass, "config", None), "language", None) or "de-DE"
+
         if tts_ent:
-            tts_lang = getattr(getattr(hass, "config", None), "language", None) or "de"
-            generated = await _async_generate_tts_audio(tts_ent, reply_text, language=tts_lang)
+            generated = await _async_generate_tts_audio(
+                tts_ent, reply_text, language=tts_lang, options=tts_options
+            )
             if generated:
                 audio_bytes, filename, content_type = generated
                 audio_caption = json.dumps({

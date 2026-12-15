@@ -651,39 +651,56 @@ class PocketBaseListener:
 
         return audio_bytes, False
 
+    def _get_preferred_assist_pipeline(self) -> Any | None:
+        """Returns Home Assistant's preferred Assist pipeline if configured."""
+        try:
+            from homeassistant.components import assist_pipeline
+            return assist_pipeline.async_get_pipeline(self.hass)
+        except Exception:
+            return None
+
     async def _transcribe_audio(
         self,
         audio_bytes: bytes,
         filename: str,
     ) -> tuple[str | None, bool]:
-        """Transcribes incoming voice bytes using an available Home Assistant STT entity.
+        """Transcribes incoming voice bytes using the preferred HA Assist pipeline STT (or fallback STT entity).
 
         Returns (transcript, stt_available).
         """
-        try:
-            stt_entities = list(self.hass.states.async_entity_ids("stt"))
-        except Exception:
-            stt_entities = []
+        pipeline = self._get_preferred_assist_pipeline()
+        chosen_entity_id: str | None = None
+        preferred_lang: str | None = None
 
-        if not stt_entities:
-            return None, False
+        if pipeline is not None and getattr(pipeline, "stt_engine", None):
+            chosen_entity_id = str(pipeline.stt_engine).strip()
+            preferred_lang = getattr(pipeline, "stt_language", None) or getattr(pipeline, "language", None)
 
-        available: list[str] = []
-        for ent_id in stt_entities:
-            st = self.hass.states.get(ent_id)
-            if getattr(st, "state", None) not in ("unavailable", "unknown"):
-                available.append(ent_id)
-        candidates = available or stt_entities
+        if not chosen_entity_id:
+            try:
+                stt_entities = list(self.hass.states.async_entity_ids("stt"))
+            except Exception:
+                stt_entities = []
 
-        chosen_entity_id = candidates[0]
-        for preferred in ("whisper", "faster_whisper", "home_assistant_cloud", "cloud"):
-            for ent_id in candidates:
-                if preferred in ent_id.lower():
-                    chosen_entity_id = ent_id
-                    break
-            else:
-                continue
-            break
+            if not stt_entities:
+                return None, False
+
+            available: list[str] = []
+            for ent_id in stt_entities:
+                st = self.hass.states.get(ent_id)
+                if getattr(st, "state", None) not in ("unavailable", "unknown"):
+                    available.append(ent_id)
+            candidates = available or stt_entities
+
+            chosen_entity_id = candidates[0]
+            for preferred in ("google_ai", "whisper", "faster_whisper", "home_assistant_cloud", "cloud"):
+                for ent_id in candidates:
+                    if preferred in ent_id.lower():
+                        chosen_entity_id = ent_id
+                        break
+                else:
+                    continue
+                break
 
         try:
             from homeassistant.components import stt as ha_stt
@@ -711,7 +728,7 @@ class PocketBaseListener:
                 audio_format = ha_stt.AudioFormats.OGG
                 audio_codec = ha_stt.AudioCodecs.OPUS
 
-            lang = getattr(getattr(self.hass, "config", None), "language", None) or "de"
+            lang = preferred_lang or getattr(getattr(self.hass, "config", None), "language", None) or "de-DE"
             metadata = ha_stt.SpeechMetadata(
                 language=lang,
                 format=audio_format,
@@ -730,8 +747,9 @@ class PocketBaseListener:
             if result and getattr(result, "text", None):
                 return str(result.text).strip(), True
             _LOGGER.warning(
-                "ADLOS_PB: STT entity '%s' returned empty transcript (result=%s)",
+                "ADLOS_PB: STT entity '%s' (lang=%s) returned empty transcript (result=%s)",
                 chosen_entity_id,
+                lang,
                 getattr(result, "result", None),
             )
             return None, True
@@ -846,13 +864,34 @@ class PocketBaseListener:
         try:
             from homeassistant.components import conversation
             if hasattr(conversation, "async_converse"):
-                _LOGGER.debug("ADLOS_PB: Forwarding message to conversation.async_converse: %s", text)
-                result = await conversation.async_converse(
-                    self.hass,
-                    text=text,
-                    conversation_id=room,
-                    context=None,
+                pipeline = self._get_preferred_assist_pipeline()
+                agent_id = getattr(pipeline, "conversation_engine", None) if pipeline else None
+                lang = (getattr(pipeline, "language", None) if pipeline else None) or getattr(
+                    getattr(self.hass, "config", None), "language", None
                 )
+                _LOGGER.info(
+                    "ADLOS_PB: Forwarding message to Assist (agent=%s, lang=%s): %s",
+                    agent_id or "default",
+                    lang,
+                    text,
+                )
+                try:
+                    from homeassistant.core import Context
+                    conv_context = Context()
+                except Exception:
+                    conv_context = None
+
+                kwargs: dict[str, Any] = {
+                    "text": text,
+                    "conversation_id": room,
+                    "context": conv_context,
+                }
+                if agent_id:
+                    kwargs["agent_id"] = agent_id
+                if lang:
+                    kwargs["language"] = lang
+
+                result = await conversation.async_converse(self.hass, **kwargs)
 
                 response_text = None
                 if hasattr(result, "response") and result.response:
@@ -870,8 +909,10 @@ class PocketBaseListener:
                         await self.send_voice_callback(room, response_text, room_key)
                     elif self.send_callback:
                         await self.send_callback(room, response_text, room_key)
+                else:
+                    _LOGGER.warning("ADLOS_PB: Assist returned empty speech for: %s", text)
         except Exception as err:
-            _LOGGER.debug("ADLOS_PB: Conversation processing error (Assist may not be configured): %s", err)
+            _LOGGER.warning("ADLOS_PB: Conversation processing error: %s", err)
 
     async def _delete_record(self, record_id: str) -> bool:
         """Ephemeral relay: Deletes message/handshake record from PocketBase."""

@@ -29,6 +29,7 @@ def _ensure_ha_stubs() -> None:
     ce.ConfigEntry = MagicMock
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = MagicMock
+    core.Context = MagicMock
 
     sys.modules["homeassistant"] = ha
     sys.modules["homeassistant.components"] = components
@@ -149,12 +150,11 @@ def test_voice_to_assist_full_flow():
         assert enc_audio.startswith(b"ADG2")
         listener._download_and_decrypt_file.assert_awaited_once()
         listener._delete_record.assert_awaited_once_with("rec_voice_1")
-        conv_mod.async_converse.assert_awaited_once_with(
-            hass,
-            text="Schalte das Wohnzimmerlicht an",
-            conversation_id="room_1234567890",
-            context=None,
-        )
+        conv_mod.async_converse.assert_awaited_once()
+        call_kwargs = conv_mod.async_converse.call_args.kwargs
+        assert call_kwargs["text"] == "Schalte das Wohnzimmerlicht an"
+        assert call_kwargs["conversation_id"] == "room_1234567890"
+        assert "context" in call_kwargs
         voice_cb.assert_awaited_once_with(
             "room_1234567890",
             "Das Wohnzimmerlicht wurde eingeschaltet.",
