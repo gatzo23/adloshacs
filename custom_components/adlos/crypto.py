@@ -22,6 +22,17 @@ def derive_room_id(id1: str, id2: str) -> str:
     return hashlib.sha256("__".join(ids).encode("utf-8")).hexdigest()[:15]
 
 
+def derive_room_id_single(id1: str, id2: str) -> str:
+    """Derives the primary Adlos Flutter Room ID using a single underscore ('_')."""
+    ids = sorted([str(id1).strip(), str(id2).strip()])
+    return hashlib.sha256("_".join(ids).encode("utf-8")).hexdigest()[:15]
+
+
+def derive_all_room_ids(id1: str, id2: str) -> set[str]:
+    """Returns both canonical ('_') and legacy/HA ('__') derived Room IDs for reliable matching."""
+    return {derive_room_id(id1, id2), derive_room_id_single(id1, id2)}
+
+
 def decode_key_bytes(key_input: str | bytes | None) -> bytes:
     """Decodes a base64 string or bytes into a 32-byte AES key."""
     if not key_input:

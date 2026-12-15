@@ -36,6 +36,7 @@ from .const import (
 )
 from .crypto import (
     derive_room_id,
+    derive_all_room_ids,
     encrypt_text,
     encrypt_bytes,
     decode_key_bytes,
@@ -188,11 +189,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if custom_key and str(custom_key).strip():
             return decode_key_bytes(custom_key)
 
-        # Check in paired users
+        # Check in paired users (support both '_' and '__' room derivations)
         cur_users = hass.data[DOMAIN][entry.entry_id].get(CONF_PAIRED_USERS, {})
         for uid, uinfo in cur_users.items():
-            u_room = derive_room_id(uid, bot_id)
-            if room_id == u_room or room_id == uinfo.get("room_id"):
+            if room_id in derive_all_room_ids(uid, bot_id) or room_id == uinfo.get("room_id"):
                 r_key = uinfo.get("room_key")
                 if r_key:
                     return decode_key_bytes(r_key)

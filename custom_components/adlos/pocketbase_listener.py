@@ -33,6 +33,7 @@ from .const import (
 )
 from .crypto import (
     derive_room_id,
+    derive_all_room_ids,
     decrypt_text,
     decrypt_bytes,
     encrypt_text,
@@ -286,6 +287,21 @@ class PocketBaseListener:
             except asyncio.CancelledError:
                 self._sse_connected = False
                 break
+            except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError) as err:
+                self._sse_connected = False
+                if not self._running:
+                    break
+                # Reverse proxies / Cloudflare Tunnels periodically close idle SSE streams -> normal reconnect.
+                _LOGGER.debug(
+                    "ADLOS_PB: SSE stream closed by proxy/server (%s), reconnecting in %ss",
+                    err,
+                    backoff,
+                )
+                try:
+                    await asyncio.sleep(backoff)
+                except asyncio.CancelledError:
+                    break
+                backoff = min(backoff * 2, 60)
             except Exception as err:
                 self._sse_connected = False
                 if not self._running:
@@ -426,8 +442,7 @@ class PocketBaseListener:
         matched_user = None
 
         for uid, uinfo in paired_users.items():
-            expected_room = derive_room_id(uid, self.bot_id)
-            if room == expected_room or room == uinfo.get("room_id"):
+            if room in derive_all_room_ids(uid, self.bot_id) or room == uinfo.get("room_id"):
                 matched_user = (uid, uinfo)
                 break
 
@@ -452,9 +467,8 @@ class PocketBaseListener:
         if not sender_id:
             return False
 
-        # Verify whether this handshake room matches our bot_id
-        expected_room = derive_room_id(sender_id, self.bot_id)
-        if room != expected_room:
+        # Verify whether this handshake room matches our bot_id (single '_' or double '__' derivation)
+        if room not in derive_all_room_ids(sender_id, self.bot_id):
             # Handshake not for this bot
             return False
 

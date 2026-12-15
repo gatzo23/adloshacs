@@ -39,7 +39,12 @@ def _ensure_ha_stubs() -> None:
 
 _ensure_ha_stubs()
 
-from custom_components.adlos.crypto import encrypt_bytes, encrypt_text  # noqa: E402
+from custom_components.adlos.crypto import (  # noqa: E402
+    derive_room_id,
+    derive_room_id_single,
+    encrypt_bytes,
+    encrypt_text,
+)
 from custom_components.adlos.pocketbase_listener import PocketBaseListener  # noqa: E402
 
 
@@ -182,5 +187,34 @@ def test_voice_to_assist_fallback_when_no_stt_configured():
         sent_text = send_cb.call_args[0][1]
         assert "kein STT-Dienst" in sent_text
         voice_cb.assert_not_called()
+
+    asyncio.run(_run())
+
+
+def test_process_record_matches_single_and_double_underscore_room_ids():
+    async def _run():
+        listener, _, _, _ = _make_listener()
+        uid = "13fm5m5s9zhjfxa"
+        bot_id = listener.bot_id
+        double_room = derive_room_id(uid, bot_id)
+        single_room = derive_room_id_single(uid, bot_id)
+        assert double_room != single_room
+
+        listener.entry.data["registered_users"] = {
+            uid: {"name": "Kai", "room_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "room_id": double_room}
+        }
+        listener._handle_user_message = AsyncMock()
+
+        # Incoming message from Adlos Flutter app using single-underscore room ID
+        await listener._process_record({
+            "id": "rec_single_1",
+            "room": single_room,
+            "sender": "Kai",
+            "type": "audio",
+            "text": "",
+            "file": "voice.wav",
+        })
+        listener._handle_user_message.assert_awaited_once()
+        assert listener._handle_user_message.call_args[0][2] == single_room
 
     asyncio.run(_run())
