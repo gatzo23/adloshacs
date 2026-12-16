@@ -8,5 +8,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/gatzo23/adloshacs/issues",
   "requirements": ["cryptography>=41.0.0", "qrcode>=7.4.2"],
-  "version": "3.2.3"
+  "version": "3.2.4"
 }

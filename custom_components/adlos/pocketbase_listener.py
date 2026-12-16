@@ -959,5 +959,10 @@ class PocketBaseListener:
         new_options[CONF_PAIRED_USERS] = current_users
         new_options[CONF_TARGET_CONTACTS] = ", ".join(targets_list)
 
+        # Update in-memory entry_data immediately so outgoing notifications use the new key before reload finishes
+        entry_bucket = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id)
+        if isinstance(entry_bucket, dict):
+            entry_bucket[CONF_PAIRED_USERS] = dict(current_users)
+
         self.hass.config_entries.async_update_entry(self.entry, options=new_options)
         _LOGGER.info("ADLOS_PB: Saved paired user %s. Total paired users: %s", user_name, len(current_users))
