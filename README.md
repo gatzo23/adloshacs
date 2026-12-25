@@ -2,6 +2,8 @@
 
 Die native **Adlos** Integration für Home Assistant verbindet dein Smart Home direkt und Ende-zu-Ende verschlüsselt (E2EE) mit deiner **Adlos App**.
 
+> 📘 **Ausführliche Anleitung (PDF mit Screenshots):** [**`docs/Adlos_HACS_Anleitung.pdf`**](./docs/Adlos_HACS_Anleitung.pdf)
+
 Home Assistant verhält sich dabei für dich exakt wie ein normaler menschlicher Adlos-Kontakt:
 - 📱 **QR-Code Pairing in 3 Sekunden**: In Home Assistant wird ein QR-Code angezeigt. In der Adlos-App einfach auf *Kontakt hinzufügen -> QR-Code scannen* tippen.
 - 🤝 **Automatischer Handshake**: Die App und Home Assistant tauschen automatisch über die zentrale PocketBase-Relay-Instanz den symmetrischen E2EE-Schlüssel aus.

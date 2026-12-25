@@ -20,3 +20,10 @@ Bei Versionserhöhungen oder Änderungen an der Home Assistant Integration (`cus
      gh release create vX.Y.Z --title "Release vX.Y.Z" --notes "<Release Notes>"
      ```
    - *Hintergrund:* HACS erkennt neue Versionen nur über die GitHub Releases API. Ohne diesen Schritt sieht der Nutzer in Home Assistant keine Aktualisierung!
+
+# Pflicht-Richtlinie: Parallele Pflege der PDF-Anleitung
+
+Bei jeder Änderung an der Integration, Diensten (`services.yaml`), Entitäten, Assist/Voice-Pipeline oder Blueprints MUSS die PDF-Anleitung `docs/Adlos_HACS_Anleitung.pdf` parallel korrigiert oder erweitert werden:
+1. `VERSION` und Inhalte in `docs/manual/build_manual.py` (sowie ggf. Screenshots in `docs/manual/screenshots/`, frei von echten Zugangsdaten/Legacy-URLs) aktualisieren.
+2. `python3 docs/manual/build_manual.py` ausführen und das erzeugte PDF prüfen.
+3. Aktualisierte Dokumentation gemeinsam mit den Änderungen committen und pushen.
