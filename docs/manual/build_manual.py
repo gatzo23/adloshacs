@@ -19,7 +19,7 @@ OUT_HTML = MANUAL_DIR / "manual.html"
 OUT_PDF = DOCS_DIR / "Adlos_HACS_Anleitung.pdf"
 CHROME_BIN = "/usr/bin/google-chrome"
 
-VERSION = "v3.2.4"
+VERSION = "v3.2.5"
 DATE_STR = "Dezember 2026"
 
 

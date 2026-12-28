@@ -10,7 +10,7 @@ import json
 import logging
 import struct
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 import wave
 
 import aiohttp
@@ -391,25 +391,58 @@ class PocketBaseListener:
             except asyncio.CancelledError:
                 break
 
+    def _build_poll_filter_chunks(self) -> list[str]:
+        """Builds explicit room/handshake filter chunks compatible with hardened PocketBase relays."""
+        rooms: list[str] = []
+        seen: set[str] = set()
+
+        def _add(rid: str) -> None:
+            r = (rid or "").strip()
+            if r and r not in seen and '"' not in r and "'" not in r:
+                seen.add(r)
+                rooms.append(r)
+
+        _add(self.bot_id)
+        for uid, uinfo in self.paired_users.items():
+            if isinstance(uinfo, dict):
+                _add(str(uinfo.get("room_id") or ""))
+                uname = str(uinfo.get("name") or "")
+                for cand in all_candidate_rooms(uid, self.bot_id, uname):
+                    _add(cand)
+
+        clauses = [f'room = "{r}"' for r in rooms]
+        clauses.append('type = "handshake"')
+        chunk_size = 8
+        return [
+            " || ".join(clauses[i : i + chunk_size])
+            for i in range(0, len(clauses), chunk_size)
+        ]
+
     async def _poll_records(self) -> None:
-        """Queries recent messages from PocketBase to handle any uncollected messages."""
-        records_url = f"{self.server_url}/api/collections/messages/records?perPage=30&sort=-created"
-        try:
-            async with self.session.get(
-                records_url,
-                headers=self._get_headers(),
-                timeout=aiohttp.ClientTimeout(total=10),
-            ) as resp:
-                if resp.status != 200:
-                    return
-                data = await resp.json()
-                items = data.get("items", [])
-                for record in items:
-                    await self._process_record(record)
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:
-            _LOGGER.debug("ADLOS_PB: Poll request failed: %s", err)
+        """Queries recent messages from PocketBase using explicit room/handshake filters."""
+        for filter_expr in self._build_poll_filter_chunks():
+            query = urlencode({
+                "perPage": "30",
+                "sort": "-created",
+                "filter": filter_expr,
+            })
+            records_url = f"{self.server_url}/api/collections/messages/records?{query}"
+            try:
+                async with self.session.get(
+                    records_url,
+                    headers=self._get_headers(),
+                    timeout=aiohttp.ClientTimeout(total=10),
+                ) as resp:
+                    if resp.status != 200:
+                        continue
+                    data = await resp.json()
+                    items = data.get("items", [])
+                    for record in items:
+                        await self._process_record(record)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                _LOGGER.debug("ADLOS_PB: Poll request failed: %s", err)
 
     async def _handle_incoming_event(self, data: dict) -> None:
         """Handles an SSE payload with action and record."""
