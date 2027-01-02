@@ -29,6 +29,8 @@
         "data": {
           "server_url": "PocketBase Server URL",
           "bot_name": "Bot / Contact Name",
+          "news_categories": "Default News Categories (for adlos.send_news)",
+          "news_custom_feeds": "Custom RSS/Atom Feed URLs (one per line)",
           "clear_paired_users": "Reset / clear paired contacts"
         }
       }
@@ -82,6 +84,64 @@
         "encryption_key": {
           "name": "Encryption Key",
           "description": "Optional custom AES encryption key."
+        }
+      }
+    },
+    "send_news": {
+      "name": "Send news headlines",
+      "description": "Fetches RSS/Atom feeds in Home Assistant and sends clickable headlines end-to-end encrypted to Adlos (with optional TTS read-aloud).",
+      "fields": {
+        "categories": {
+          "name": "News Categories",
+          "description": "Select one or more categories. If empty, uses the default categories from Adlos options."
+        },
+        "custom_feeds": {
+          "name": "Custom RSS/Atom Feed URLs",
+          "description": "Optional additional RSS or Atom URLs (one per line or comma-separated)."
+        },
+        "max_items": {
+          "name": "Max Headlines per Category",
+          "description": "Maximum number of items per selected category."
+        },
+        "only_new": {
+          "name": "Only New Headlines",
+          "description": "Skip previously sent items to avoid duplicates."
+        },
+        "keywords": {
+          "name": "Keyword Filter",
+          "description": "Optional comma-separated keywords (e.g. AI, Home Assistant)."
+        },
+        "link_format": {
+          "name": "Link Format",
+          "description": "Clickable headline ([Title](URL)) for Adlos >= 1.0.30 or headline + raw URL."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Optional header line above the news items."
+        },
+        "target": {
+          "name": "Recipient",
+          "description": "Name or Contact ID. If empty, sends to all paired users."
+        },
+        "read_aloud": {
+          "name": "Read Headlines Aloud (TTS)",
+          "description": "Additionally sends a spoken TTS summary (supports templates like {{ is_state('person.kai', 'home') }})."
+        },
+        "autoplay": {
+          "name": "Auto-play Spoken News",
+          "description": "Automatically plays the spoken news summary in Adlos (defaults to true when read_aloud is enabled)."
+        },
+        "tts_entity": {
+          "name": "TTS Entity",
+          "description": "Optional Home Assistant TTS entity (e.g. tts.piper)."
+        },
+        "language": {
+          "name": "TTS Language",
+          "description": "Optional language code for TTS (e.g. de-DE or en-US)."
+        },
+        "tts_intro": {
+          "name": "Spoken Intro Sentence",
+          "description": "Optional intro spoken before the headlines."
         }
       }
     }

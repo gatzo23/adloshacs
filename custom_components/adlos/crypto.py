@@ -1,5 +1,7 @@
 """Cryptographic and room derivation helpers for Adlos."""
 
+from __future__ import annotations
+
 import os
 import base64
 import hashlib

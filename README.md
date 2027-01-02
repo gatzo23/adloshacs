@@ -11,7 +11,7 @@ Home Assistant verhält sich dabei für dich exakt wie ein normaler menschlicher
 - 💬 **Bidirektionaler Chat & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)**: Schreibe oder sprich Home Assistant im Adlos-Chat Befehle (*„Schalte das Wohnzimmerlicht aus“* oder *„Wie warm ist es draußen?“*). Sprachnachrichten werden über Home Assistant STT (z. B. Whisper) transkribiert, an Assist übergeben und per TTS als verschlüsselte Sprachantwort (oder Text-Fallback) zurückgesendet!
 - 🧹 **Ephemeral Relay**: Nachrichten und Handshake-Datensätze werden sofort nach Empfang gelöscht – keine dauerhafte Speicherung auf dem Relay-Server.
 - 🔒 **Ende-zu-Ende-Verschlüsselung**: Nachrichten und Medien werden vor der Übertragung lokal mit authentifiziertem **AES-256-GCM (v2)** verschlüsselt (inkl. Legacy-v1-Kompatibilität).
-- 🧩 **5 fertige Home-Assistant-Blueprints**: Direkt importierbar für Türklingel/Kamera, Rauch-/Wasseralarm mit `urgent: true` + TTS, Waschmaschine fertig, Einbruchsalarm und morgendliches Haus-Briefing.
+- 🧩 **6 fertige Home-Assistant-Blueprints**: Direkt importierbar für Türklingel/Kamera, Rauch-/Wasseralarm mit `urgent: true` + TTS, Waschmaschine fertig, Einbruchsalarm, morgendliches Haus-Briefing und RSS-Nachrichten-Briefing (zeit- oder präsenzgesteuert inkl. Vorlese-Modus).
 
 ---
 
@@ -118,6 +118,24 @@ data:
 ```
 *(Alternativ steht für jeden Nutzer auch eine eigene Entität wie `notify.adlos_kai` zur Verfügung!)*
 
+### 6. RSS-Nachrichten-Headlines senden & vorlesen (`adlos.send_news`)
+Home Assistant ruft ausgewählte RSS/Atom-Feeds (z. B. *Deutschland*, *Welt*, *Technik*, *Wirtschaft*, *Wissenschaft*, *Sport*, *Kultur* oder eigene URLs) direkt ab, verhindert Duplikate (`only_new: true`) und sendet anklickbare Überschriften verschlüsselt an Adlos – auf Wunsch inklusive Vorlese-Modus per TTS (z. B. nur wenn du zu Hause bist):
+```yaml
+action: adlos.send_news
+data:
+  title: "🗞️ Dein Nachrichten-Briefing"
+  categories:
+    - deutschland
+    - welt
+    - technik
+  max_items: 3
+  only_new: true
+  link_format: markdown
+  target: "Kai"
+  read_aloud: "{{ is_state('person.kai', 'home') }}"
+  autoplay: "{{ is_state('person.kai', 'home') }}"
+```
+
 ---
 
 ## 💬 Chatten & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)
@@ -130,7 +148,7 @@ Du kannst Home Assistant jederzeit im Adlos-Chat **Text- oder Sprachnachrichten*
 
 ## 🧩 Fertige Home-Assistant-Blueprints
 
-Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/tree/master/blueprints/automation/adlos) stehen 5 sofort nutzbare Blueprints bereit:
+Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/tree/master/blueprints/automation/adlos) stehen 6 sofort nutzbare Blueprints bereit:
 
 | Blueprint | Beschreibung |
 | --- | --- |
@@ -139,6 +157,7 @@ Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/
 | [`appliance_finished.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/appliance_finished.yaml) | 🧺 Waschmaschine / Trockner fertig (über Leistungssensor in Watt) |
 | [`away_intrusion_alert.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/away_intrusion_alert.yaml) | 🛡️ Abwesenheits- / Einbruchsalarm mit Snapshot & optionalem Urgent-TTS |
 | [`morning_home_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/morning_home_briefing.yaml) | ☀️ Morgendliches Haus-Briefing (Wetter, offene Fenster/Türen, schwache Batterien) |
+| [`news_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/news_briefing.yaml) | 🗞️ RSS-Nachrichten-Briefing (Zeitplan oder Schreibtisch-Präsenz, unterwegs Text, zu Hause optional TTS-Vorlesen) |
 
 ---
 

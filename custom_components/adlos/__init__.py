@@ -31,8 +31,20 @@ from .const import (
     CONF_ROOM_ID,
     CONF_TARGET_CONTACTS,
     CONF_ENCRYPTION_KEY,
+    CONF_NEWS_CATEGORIES,
+    CONF_NEWS_CUSTOM_FEEDS,
     CONF_TOKEN,
     CONF_URL,
+    DEFAULT_NEWS_CATEGORIES,
+)
+from .news import (
+    async_collect_news,
+    format_news_message,
+    format_news_tts_summary,
+    normalize_categories,
+    normalize_custom_feeds,
+    normalize_keywords,
+    update_seen_history,
 )
 from .crypto import (
     derive_room_id,
@@ -759,6 +771,113 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register send_message service exclusively under integration DOMAIN (adlos)
     hass.services.async_register(DOMAIN, "send_message", send_message, schema=send_message_schema)
 
+    async def send_news(call: ServiceCall) -> None:
+        """Fetches RSS/Atom news feeds and sends them encrypted via Adlos (with optional TTS)."""
+        raw_categories = call.data.get("categories")
+        raw_custom_feeds = call.data.get("custom_feeds")
+        categories = normalize_categories(raw_categories)
+        custom_feeds = normalize_custom_feeds(raw_custom_feeds)
+
+        if not categories and not custom_feeds:
+            default_cats = entry.options.get(CONF_NEWS_CATEGORIES, DEFAULT_NEWS_CATEGORIES)
+            default_custom = entry.options.get(CONF_NEWS_CUSTOM_FEEDS, "")
+            categories = normalize_categories(default_cats)
+            custom_feeds = normalize_custom_feeds(default_custom)
+
+        try:
+            max_items = int(call.data.get("max_items", 3))
+        except (TypeError, ValueError):
+            max_items = 3
+        max_items = max(1, min(max_items, 20))
+
+        only_new = _to_bool(call.data.get("only_new", True))
+        keywords = normalize_keywords(call.data.get("keywords"))
+        link_format = str(call.data.get("link_format") or "markdown").strip().lower()
+        title = call.data.get("title")
+        target = call.data.get("target")
+        read_aloud = _to_bool(call.data.get("read_aloud", False))
+        autoplay_raw = call.data.get("autoplay")
+        autoplay = read_aloud if autoplay_raw is None else _to_bool(autoplay_raw)
+        tts_entity = call.data.get("tts_entity")
+        language = call.data.get("language")
+        tts_intro = str(call.data.get("tts_intro") or "Hier sind deine aktuellen Nachrichten.").strip()
+
+        # Load persisted seen article IDs for deduplication
+        seen_list: list[str] = []
+        news_store = None
+        try:
+            from homeassistant.helpers.storage import Store
+            news_store = Store(hass, 1, f"{DOMAIN}_news_seen_{entry.entry_id}")
+            stored = await news_store.async_load()
+            if isinstance(stored, dict) and isinstance(stored.get("seen_ids"), list):
+                seen_list = [str(x) for x in stored["seen_ids"]]
+        except Exception as err:
+            _LOGGER.debug("ADLOS News: Storage fallback to memory: %s", err)
+            seen_list = list(entry_data.get("news_seen_ids", []))
+
+        grouped_items, new_ids = await async_collect_news(
+            session,
+            categories=categories,
+            custom_feeds=custom_feeds,
+            max_items=max_items,
+            only_new=only_new,
+            seen_ids=set(seen_list),
+            keywords=keywords,
+        )
+
+        if not grouped_items:
+            _LOGGER.info("ADLOS News: No matching/new headlines found; skipping message.")
+            return
+
+        message_text = format_news_message(
+            grouped_items,
+            link_format=link_format,
+            title=str(title).strip() if title else None,
+        )
+
+        payload: dict[str, Any] = {
+            "message": message_text,
+        }
+        if target:
+            payload["target"] = target
+        if read_aloud:
+            payload["audio"] = format_news_tts_summary(grouped_items, intro=tts_intro)
+            payload["autoplay"] = autoplay
+            if tts_entity:
+                payload["tts_entity"] = tts_entity
+            if language:
+                payload["language"] = language
+
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+
+        # Persist newly delivered article IDs
+        if new_ids:
+            updated_seen = update_seen_history(seen_list, new_ids)
+            entry_data["news_seen_ids"] = updated_seen
+            if news_store is not None:
+                try:
+                    await news_store.async_save({"seen_ids": updated_seen})
+                except Exception as err:
+                    _LOGGER.debug("ADLOS News: Failed to save seen IDs: %s", err)
+
+    send_news_schema = vol.Schema({
+        vol.Optional("categories"): vol.Any(list, cv.string, None),
+        vol.Optional("custom_feeds"): vol.Any(list, cv.string, None),
+        vol.Optional("max_items"): vol.Any(int, cv.string, None),
+        vol.Optional("only_new"): vol.Any(bool, cv.string, None),
+        vol.Optional("keywords"): vol.Any(list, cv.string, None),
+        vol.Optional("link_format"): vol.Any(cv.string, None),
+        vol.Optional("title"): vol.Any(cv.string, None),
+        vol.Optional("target"): vol.Any(cv.string, list, None),
+        vol.Optional("read_aloud"): vol.Any(bool, cv.string, None),
+        vol.Optional("autoplay"): vol.Any(bool, cv.string, None),
+        vol.Optional("tts_entity"): vol.Any(cv.string, None),
+        vol.Optional("language"): vol.Any(cv.string, None),
+        vol.Optional("tts_intro"): vol.Any(cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    hass.services.async_register(DOMAIN, "send_news", send_news, schema=send_news_schema)
+
     async def _async_send_voice_reply_to_room(
         target_room: str,
         reply_text: str,
@@ -875,5 +994,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data[DOMAIN]:
         if hass.services.has_service(DOMAIN, "send_message"):
             hass.services.async_remove(DOMAIN, "send_message")
+        if hass.services.has_service(DOMAIN, "send_news"):
+            hass.services.async_remove(DOMAIN, "send_news")
 
     return unload_ok

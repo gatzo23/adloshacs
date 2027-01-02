@@ -13,17 +13,22 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.components import persistent_notification
+from homeassistant.helpers import selector
 
 from .const import (
     DOMAIN,
     DEFAULT_SERVER_URL,
     DEFAULT_BOT_NAME,
+    DEFAULT_NEWS_CATEGORIES,
+    NEWS_CATEGORIES,
     CONF_SERVER_URL,
     CONF_BOT_NAME,
     CONF_BOT_ID,
     CONF_PAIRED_USERS,
     CONF_ROOM_ID,
     CONF_TARGET_CONTACTS,
+    CONF_NEWS_CATEGORIES,
+    CONF_NEWS_CUSTOM_FEEDS,
     CONF_URL,
 )
 from .pocketbase_listener import get_clean_base_url
@@ -185,6 +190,12 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             new_options[CONF_SERVER_URL] = server_url
             new_options[CONF_URL] = server_url
             new_options[CONF_BOT_NAME] = bot_name
+            new_options[CONF_NEWS_CATEGORIES] = user_input.get(
+                CONF_NEWS_CATEGORIES, DEFAULT_NEWS_CATEGORIES
+            )
+            new_options[CONF_NEWS_CUSTOM_FEEDS] = (
+                user_input.get(CONF_NEWS_CUSTOM_FEEDS) or ""
+            ).strip()
 
             new_data = dict(self.config_entry.data)
             data_changed = False
@@ -260,9 +271,37 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
         )
         users_count = len(paired_users) if isinstance(paired_users, dict) else 0
 
+        default_news_categories = self.config_entry.options.get(
+            CONF_NEWS_CATEGORIES, DEFAULT_NEWS_CATEGORIES
+        )
+        default_news_custom_feeds = self.config_entry.options.get(
+            CONF_NEWS_CUSTOM_FEEDS, ""
+        )
+
+        category_options = [
+            selector.SelectOptionDict(value=key, label=meta["label"])
+            for key, meta in NEWS_CATEGORIES.items()
+        ]
+
         options_schema = vol.Schema({
             vol.Required(CONF_SERVER_URL, default=server_url): str,
             vol.Required(CONF_BOT_NAME, default=bot_name): str,
+            vol.Optional(
+                CONF_NEWS_CATEGORIES,
+                default=default_news_categories,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=category_options,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_NEWS_CUSTOM_FEEDS,
+                default=default_news_custom_feeds,
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(multiline=True)
+            ),
             vol.Optional("clear_paired_users", default=False): bool,
         })
 

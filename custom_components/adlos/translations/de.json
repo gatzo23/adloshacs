@@ -29,6 +29,8 @@
         "data": {
           "server_url": "PocketBase Server-URL",
           "bot_name": "Name des Bots / Kontakts",
+          "news_categories": "Standard-Nachrichtenkategorien (für adlos.send_news)",
+          "news_custom_feeds": "Eigene RSS/Atom-Feed-URLs (eine pro Zeile)",
           "clear_paired_users": "Gekoppelte Kontakte zurücksetzen / leeren"
         }
       }
@@ -82,6 +84,64 @@
         "encryption_key": {
           "name": "Verschlüsselungsschlüssel",
           "description": "Optionaler benutzerdefinierter Schlüssel."
+        }
+      }
+    },
+    "send_news": {
+      "name": "Nachrichten-Headlines senden",
+      "description": "Holt aktuelle RSS/Atom-Feeds in Home Assistant und sendet anklickbare Überschriften verschlüsselt an Adlos (optional mit Vorlese-Funktion per TTS).",
+      "fields": {
+        "categories": {
+          "name": "Nachrichtenkategorien",
+          "description": "Eine oder mehrere Kategorien auswählen. Wenn leer, werden die Standard-Kategorien aus den Adlos-Optionen verwendet."
+        },
+        "custom_feeds": {
+          "name": "Eigene RSS/Atom-Feed-URLs",
+          "description": "Optionale zusätzliche RSS- oder Atom-URLs (eine pro Zeile oder kommagetrennt)."
+        },
+        "max_items": {
+          "name": "Max. Überschriften pro Kategorie",
+          "description": "Maximale Anzahl an Meldungen pro gewählter Kategorie."
+        },
+        "only_new": {
+          "name": "Nur neue Meldungen",
+          "description": "Überspringt bereits gesendete Artikel (verhindert Duplikate)."
+        },
+        "keywords": {
+          "name": "Schlagwort-Filter",
+          "description": "Optionale kommagetrennte Begriffe (z. B. KI, Home Assistant)."
+        },
+        "link_format": {
+          "name": "Link-Format",
+          "description": "Anklickbare Überschrift ([Titel](URL)) für Adlos >= 1.0.30 oder Überschrift + Link darunter."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Optionale Überschrift über den Nachrichten."
+        },
+        "target": {
+          "name": "Empfänger",
+          "description": "Name oder Kontakt-ID. Wenn leer, wird an alle gekoppelten Nutzer gesendet."
+        },
+        "read_aloud": {
+          "name": "Nachrichten vorlesen (TTS)",
+          "description": "Sendet die Headlines zusätzlich als Sprachnachricht (unterstützt Templates wie {{ is_state('person.kai', 'home') }})."
+        },
+        "autoplay": {
+          "name": "Vorlesen automatisch abspielen",
+          "description": "Spielt die gesprochene Zusammenfassung in Adlos automatisch ab (Standard: aktiv bei read_aloud)."
+        },
+        "tts_entity": {
+          "name": "TTS-Entität",
+          "description": "Optionale Home Assistant TTS-Entität (z. B. tts.piper)."
+        },
+        "language": {
+          "name": "TTS-Sprache",
+          "description": "Optionaler Sprachcode für TTS (z. B. de-DE)."
+        },
+        "tts_intro": {
+          "name": "Gesprochene Einleitung",
+          "description": "Optionaler Einleitungssatz vor den vorgelesenen Überschriften."
         }
       }
     }

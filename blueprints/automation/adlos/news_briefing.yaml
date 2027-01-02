@@ -1,0 +1,211 @@
+blueprint:
+  name: "Adlos: Nachrichten-Briefing (Zeit oder Schreibtisch-Präsenz)"
+  description: >
+    Holt aktuelle RSS-Nachrichten in Home Assistant und sendet anklickbare Überschriften
+    Ende-zu-Ende verschlüsselt an Adlos. Kann zeitgesteuert ODER beim Erkennen von Präsenz
+    (z. B. am Schreibtisch an Werktagen) ausgelöst werden – unterwegs nur als Text,
+    zu Hause auf Wunsch automatisch vorgelesen per TTS!
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/news_briefing.yaml
+  input:
+    categories:
+      name: Nachrichtenkategorien
+      description: Wähle eine oder mehrere Kategorien zum Anklicken aus.
+      default:
+        - deutschland
+        - welt
+        - technik
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: "Top-Meldungen (Tagesschau)"
+              value: eilmeldungen
+            - label: "Deutschland (Inland)"
+              value: deutschland
+            - label: "Welt (Ausland)"
+              value: welt
+            - label: "Technik / IT (heise)"
+              value: technik
+            - label: "Wirtschaft"
+              value: wirtschaft
+            - label: "Wissenschaft"
+              value: wissenschaft
+            - label: "Sport (Sportschau)"
+              value: sport
+            - label: "Kultur"
+              value: kultur
+    custom_feeds:
+      name: Eigene RSS/Atom-Feeds (optional)
+      description: Optionale zusätzliche Feed-URLs (eine pro Zeile).
+      default: ""
+      selector:
+        text:
+          multiline: true
+    max_items:
+      name: Maximale Überschriften pro Kategorie
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 10
+          mode: slider
+    only_new:
+      name: Nur neue Meldungen senden (Duplikat-Schutz)
+      default: true
+      selector:
+        boolean: {}
+    keywords:
+      name: Schlagwort-Filter (optional, kommagetrennt)
+      default: ""
+      selector:
+        text: {}
+    presence_sensor:
+      name: Präsenz- / Bewegungssensor(en) (z. B. Schreibtisch, optional)
+      description: Wenn gewählt, wird das Briefing ausgelöst, sobald ein Sensor auf 'on' wechselt (leer lassen für reinen Zeitplan).
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    briefing_time:
+      name: Feste Uhrzeit (optional, z. B. für tägliches Briefing)
+      description: Löst zusätzlich zur festen Uhrzeit aus (funktioniert auch ohne Präsenzsensor).
+      default: "07:30:00"
+      selector:
+        time: {}
+    weekdays:
+      name: Aktive Wochentage
+      description: Standardmäßig Werktage (Mo–Fr) – beliebig anpassbar.
+      default:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Montag
+              value: mon
+            - label: Dienstag
+              value: tue
+            - label: Mittwoch
+              value: wed
+            - label: Donnerstag
+              value: thu
+            - label: Freitag
+              value: fri
+            - label: Samstag
+              value: sat
+            - label: Sonntag
+              value: sun
+    time_window_start:
+      name: Zeitfenster Start (für Präsenz-Trigger)
+      default: "06:30:00"
+      selector:
+        time: {}
+    time_window_end:
+      name: Zeitfenster Ende (für Präsenz-Trigger)
+      default: "20:00:00"
+      selector:
+        time: {}
+    person_entity:
+      name: Personen-Entität für Zuhause-Erkennung (optional)
+      description: Z. B. person.kai – unterwegs kommt nur Text, zu Hause wird automatisch vorgelesen.
+      default: ""
+      selector:
+        entity:
+          domain: person
+    read_aloud_mode:
+      name: Vorlesen (TTS + Autoplay)
+      description: Wähle, wann die Nachrichten zusätzlich als Sprachnachricht vorgelesen werden sollen.
+      default: home_only
+      selector:
+        select:
+          options:
+            - label: "Nur zu Hause vorlesen (unterwegs nur Text)"
+              value: home_only
+            - label: "Nur bei Schreibtisch-Präsenz vorlesen"
+              value: presence_only
+            - label: "Immer vorlesen"
+              value: always
+            - label: "Nie vorlesen (nur Text mit Links)"
+              value: never
+    min_interval_minutes:
+      name: Mindestabstand zwischen Briefings (Minuten)
+      description: Verhindert mehrfaches Vorlesen bei kurzer Abwesenheit vom Schreibtisch.
+      default: 180
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: "min"
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+
+variables:
+  presence_ent: !input presence_sensor
+  person_ent: !input person_entity
+  read_mode: !input read_aloud_mode
+  cooldown_min: !input min_interval_minutes
+  is_home: >-
+    {% if person_ent and states(person_ent) not in ['unknown', 'unavailable'] %}
+      {{ is_state(person_ent, 'home') }}
+    {% else %}
+      true
+    {% endif %}
+  triggered_by_presence: "{{ trigger.id == 'presence' }}"
+  should_read_aloud: >-
+    {% if read_mode == 'always' %}
+      true
+    {% elif read_mode == 'never' %}
+      false
+    {% elif read_mode == 'presence_only' %}
+      {{ triggered_by_presence and is_home }}
+    {% else %}
+      {{ is_home }}
+    {% endif %}
+
+trigger:
+  - trigger: state
+    id: presence
+    entity_id: !input presence_sensor
+    to: "on"
+  - trigger: time
+    id: schedule
+    at: !input briefing_time
+
+condition:
+  - condition: time
+    weekday: !input weekdays
+    after: !input time_window_start
+    before: !input time_window_end
+  - condition: template
+    value_template: >-
+      {% set last = state_attr(this.entity_id, 'last_triggered') %}
+      {% if last is none or cooldown_min | int(0) <= 0 %}
+        true
+      {% else %}
+        {{ (now() - last).total_seconds() >= (cooldown_min | int(0) * 60) }}
+      {% endif %}
+
+action:
+  - action: adlos.send_news
+    data:
+      title: "🗞️ Nachrichten-Briefing ({{ now().strftime('%H:%M') }})"
+      categories: !input categories
+      custom_feeds: !input custom_feeds
+      max_items: !input max_items
+      only_new: !input only_new
+      keywords: !input keywords
+      link_format: markdown
+      target: !input target
+      read_aloud: "{{ should_read_aloud }}"
+      autoplay: "{{ should_read_aloud }}"

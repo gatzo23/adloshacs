@@ -6,6 +6,7 @@ headless Google Chrome (--print-to-pdf).
 """
 import base64
 import io
+import shutil
 import subprocess
 from pathlib import Path
 from PIL import Image
@@ -17,10 +18,25 @@ SHOTS_DIR = MANUAL_DIR / "screenshots"
 BRAND_ICON = REPO_ROOT / "custom_components" / "adlos" / "brand" / "icon@2x.png"
 OUT_HTML = MANUAL_DIR / "manual.html"
 OUT_PDF = DOCS_DIR / "Adlos_HACS_Anleitung.pdf"
-CHROME_BIN = "/usr/bin/google-chrome"
 
-VERSION = "v3.2.5"
-DATE_STR = "Dezember 2026"
+
+def _find_chrome() -> str:
+    for candidate in (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    found = shutil.which("google-chrome") or shutil.which("chromium")
+    if found:
+        return found
+    raise FileNotFoundError("Google Chrome / Chromium binary not found for PDF generation")
+
+
+VERSION = "v3.3.0"
+DATE_STR = "Januar 2027"
 
 
 def img_uri_path(p: Path, max_width: int = 720) -> str:
@@ -498,9 +514,29 @@ data:
 
 <!-- ==================== KAPITEL 6 ==================== -->
 <div class="page-break"></div>
-<h1 class="ch"><span class="ch-num">6</span>Die 5 fertigen Home-Assistant-Blueprints</h1>
+<h1 class="ch"><span class="ch-num">6</span>RSS-Nachrichten-Headlines &amp; die 6 fertigen Blueprints</h1>
+<h2>6.1 RSS-Nachrichten direkt über Home Assistant (<code>adlos.send_news</code>, seit v3.3.0)</h2>
 <p>
-  Im Ordner <code>blueprints/automation/adlos/</code> liefert <code>adloshacs</code> fünf sofort einsatzbereite
+  Mit dem Dienst <strong><code>adlos.send_news</code></strong> ruft Home Assistant ausgewählte RSS/Atom-Feeds
+  (<em>Top-Meldungen, Deutschland, Welt, Technik, Wirtschaft, Wissenschaft, Sport, Kultur</em> sowie beliebige eigene Feed-URLs)
+  direkt ab und sendet anklickbare Überschriften (<code>[Überschrift](URL)</code> für Adlos ≥ 1.0.30 oder Überschrift + Link)
+  Ende-zu-Ende verschlüsselt an dein Smartphone. Durch <code>only_new: true</code> werden bereits gesendete Artikel automatisch
+  übersprungen; mit <code>read_aloud</code> + <code>autoplay</code> liest Adlos die Headlines per TTS vor – z. B. nur wenn du zu Hause bist:
+</p>
+<pre><code>action: adlos.send_news
+data:
+  title: "🗞️ Nachrichten-Briefing"
+  categories: [deutschland, welt, technik]
+  max_items: 3
+  only_new: true
+  link_format: markdown
+  target: "Kai"
+  read_aloud: "{{{{ is_state('person.kai', 'home') }}}}"
+  autoplay: "{{{{ is_state('person.kai', 'home') }}}}"</code></pre>
+
+<h2>6.2 Die 6 fertigen Home-Assistant-Blueprints</h2>
+<p>
+  Im Ordner <code>blueprints/automation/adlos/</code> liefert <code>adloshacs</code> sechs sofort einsatzbereite
   Automatisierungs-Vorlagen mit. Du importierst sie direkt über <strong>Einstellungen → Automatisierungen &amp; Szenen → Blueprints → Blueprint importieren</strong>
   mit der jeweiligen GitHub-URL:
 </p>
@@ -513,6 +549,7 @@ data:
     <tr><td><code>appliance_finished.yaml</code></td><td><strong>🧺 Waschmaschine / Trockner fertig:</strong> Überwacht eine smarte Steckdose (Watt-Leistungssensor) und meldet zuverlässig nach Unterschreiten der Schwelle, dass die Wäsche fertig ist.</td></tr>
     <tr><td><code>away_intrusion_alert.yaml</code></td><td><strong>🛡️ Abwesenheits- / Einbruchsalarm:</strong> Löst nur aus, wenn niemand zu Hause ist – schickt sofort Kamera-Snapshot, Rauminfo und optionalen Urgent-TTS-Alarm.</td></tr>
     <tr><td><code>morning_home_briefing.yaml</code></td><td><strong>☀️ Morgendliches Haus-Briefing:</strong> Sendet zur gewünschten Uhrzeit eine kompakte Tagesübersicht mit Wetter, offenen Fenstern/Türen und schwachen Batterie-Sensoren.</td></tr>
+    <tr><td><code>news_briefing.yaml</code></td><td><strong>🗞️ RSS-Nachrichten-Briefing (Zeit oder Schreibtisch-Präsenz):</strong> Holt gewählte RSS-Kategorien und sendet anklickbare Überschriften – zeitgesteuert oder bei Präsenz an Werktagen, unterwegs nur als Text und zu Hause automatisch per TTS vorgelesen.</td></tr>
   </tbody>
 </table>
 
@@ -591,7 +628,7 @@ def main():
     OUT_HTML.write_text(HTML, encoding="utf-8")
     try:
         cmd = [
-            CHROME_BIN,
+            _find_chrome(),
             "--headless=new",
             "--disable-gpu",
             "--no-sandbox",
