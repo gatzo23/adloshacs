@@ -29,6 +29,7 @@ from .const import (
     CONF_BOT_ID,
     CONF_PAIRED_USERS,
     CONF_TARGET_CONTACTS,
+    CONF_ASSISTANT_CONVERSATION_AGENT,
     CONF_TOKEN,
     CONF_URL,
     EVENT_ADLOS_MESSAGE_RECEIVED,
@@ -911,7 +912,14 @@ class PocketBaseListener:
             from homeassistant.components import conversation
             if hasattr(conversation, "async_converse"):
                 pipeline = self._get_preferred_assist_pipeline()
-                agent_id = getattr(pipeline, "conversation_engine", None) if pipeline else None
+                configured_agent = (
+                    self.entry.options.get(CONF_ASSISTANT_CONVERSATION_AGENT)
+                    or self.entry.data.get(CONF_ASSISTANT_CONVERSATION_AGENT)
+                    or ""
+                ).strip()
+                agent_id = configured_agent or (
+                    getattr(pipeline, "conversation_engine", None) if pipeline else None
+                )
                 lang = (getattr(pipeline, "language", None) if pipeline else None) or getattr(
                     getattr(self.hass, "config", None), "language", None
                 )

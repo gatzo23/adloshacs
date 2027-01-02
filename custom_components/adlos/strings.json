@@ -37,6 +37,7 @@
           "assistant_calendar_entity": "Kalender-Entitäten für Tagesbriefing (mehrere wählbar, optional)",
           "assistant_todo_entity": "To-Do-Liste für Aufgaben & Erinnerungen (optional)",
           "assistant_status_camera": "Kamera für 'Hausstatus'-Abfrage (optional)",
+          "assistant_conversation_agent": "KI-Agent / Conversation-Entität (optional, z. B. Gemini, Claude, ChatGPT)",
           "assistant_quiet_start": "Ruhezeit Start (HH:MM, z. B. 22:30)",
           "assistant_quiet_end": "Ruhezeit Ende (HH:MM, z. B. 07:00)",
           "clear_paired_users": "Gekoppelte Kontakte zurücksetzen / leeren"

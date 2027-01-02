@@ -37,6 +37,7 @@ from .const import (
     CONF_ASSISTANT_CALENDAR,
     CONF_ASSISTANT_TODO,
     CONF_ASSISTANT_STATUS_CAMERA,
+    CONF_ASSISTANT_CONVERSATION_AGENT,
     CONF_ASSISTANT_QUIET_START,
     CONF_ASSISTANT_QUIET_END,
     CONF_URL,
@@ -212,6 +213,7 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ASSISTANT_WEATHER,
                 CONF_ASSISTANT_TODO,
                 CONF_ASSISTANT_STATUS_CAMERA,
+                CONF_ASSISTANT_CONVERSATION_AGENT,
             ):
                 new_options[opt_key] = (user_input.get(opt_key) or "").strip()
             raw_cals = user_input.get(CONF_ASSISTANT_CALENDAR)
@@ -320,6 +322,7 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             default_calendar = []
         default_todo = self.config_entry.options.get(CONF_ASSISTANT_TODO, "")
         default_cam = self.config_entry.options.get(CONF_ASSISTANT_STATUS_CAMERA, "")
+        default_agent = self.config_entry.options.get(CONF_ASSISTANT_CONVERSATION_AGENT, "")
         default_quiet_start = self.config_entry.options.get(CONF_ASSISTANT_QUIET_START, DEFAULT_QUIET_START)
         default_quiet_end = self.config_entry.options.get(CONF_ASSISTANT_QUIET_END, DEFAULT_QUIET_END)
 
@@ -372,6 +375,9 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             ),
             _opt_entity(CONF_ASSISTANT_STATUS_CAMERA, default_cam): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="camera")
+            ),
+            _opt_entity(CONF_ASSISTANT_CONVERSATION_AGENT, default_agent): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="conversation")
             ),
             vol.Optional(
                 CONF_ASSISTANT_QUIET_START,

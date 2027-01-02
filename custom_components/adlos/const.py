@@ -19,6 +19,7 @@ CONF_ASSISTANT_WEATHER = "assistant_weather_entity"
 CONF_ASSISTANT_CALENDAR = "assistant_calendar_entity"
 CONF_ASSISTANT_TODO = "assistant_todo_entity"
 CONF_ASSISTANT_STATUS_CAMERA = "assistant_status_camera"
+CONF_ASSISTANT_CONVERSATION_AGENT = "assistant_conversation_agent"
 CONF_ASSISTANT_QUIET_START = "assistant_quiet_start"
 CONF_ASSISTANT_QUIET_END = "assistant_quiet_end"
 

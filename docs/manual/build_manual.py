@@ -35,7 +35,7 @@ def _find_chrome() -> str:
     raise FileNotFoundError("Google Chrome / Chromium binary not found for PDF generation")
 
 
-VERSION = "v3.6.0"
+VERSION = "v3.6.1"
 DATE_STR = "Januar 2027"
 
 
@@ -547,7 +547,8 @@ data:
   <em>„Briefing“</em>, <em>„Hausstatus“</em>, <em>„News Technik“</em>, <em>„Was habe ich verpasst?“</em> und <em>„Erledigt“</em>.
   Bei mehrdeutigen Fragen wie <em>„Welche Neuigkeiten gibt es?“</em> oder <em>„Erinnere mich an die Steuer“</em> fragt
   Adlos seit <strong>v3.6.0</strong> kontextbasiert zurück (z. B. <em>„Nachrichten, im Haus oder beides?“</em>) und führt
-  deine kurze Folgeantwort direkt aus.
+  deine kurze Folgeantwort direkt aus. Über die Option <em>KI-Agent / Conversation-Entität</em> (seit <strong>v3.6.1</strong>)
+  lässt sich gezielt jeder in Home Assistant eingerichtete KI-Agent (z. B. Gemini, Claude, ChatGPT oder lokales LLM) wählen.
 </p>
 
 <h2>6.3 Die 10 fertigen Home-Assistant-Blueprints</h2>
