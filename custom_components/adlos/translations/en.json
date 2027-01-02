@@ -31,6 +31,14 @@
           "bot_name": "Bot / Contact Name",
           "news_categories": "Default News Categories (for adlos.send_news)",
           "news_custom_feeds": "Custom RSS/Atom Feed URLs (one per line)",
+          "assistant_person_entity": "Person Entity (Home/Away context)",
+          "assistant_desk_sensor": "Desk Presence Sensor (optional)",
+          "assistant_weather_entity": "Weather Entity for briefings & tips (optional)",
+          "assistant_calendar_entity": "Calendar Entity for daily briefing (optional)",
+          "assistant_todo_entity": "To-Do List for tasks & reminders (optional)",
+          "assistant_status_camera": "Camera for 'House Status' command (optional)",
+          "assistant_quiet_start": "Quiet Hours Start (HH:MM, e.g. 22:30)",
+          "assistant_quiet_end": "Quiet Hours End (HH:MM, e.g. 07:00)",
           "clear_paired_users": "Reset / clear paired contacts"
         }
       }
@@ -144,6 +152,26 @@
           "description": "Optional intro spoken before the headlines."
         }
       }
+    },
+    "send_smart": {
+      "name": "Send context-aware smart notification",
+      "description": "Automatically selects delivery mode: away = text, home/desk = TTS autoplay, quiet hours = queued, urgent = immediate alarm TTS."
+    },
+    "flush_queue": {
+      "name": "Deliver quiet-hours queue",
+      "description": "Sends all notifications collected during quiet hours as one digest."
+    },
+    "add_reminder": {
+      "name": "Save context reminder",
+      "description": "Saves a reminder for a trigger context (home, desk, leaving, evening)."
+    },
+    "deliver_reminders": {
+      "name": "Deliver context reminders",
+      "description": "Sends and optionally reads aloud open reminders for a trigger context."
+    },
+    "send_briefing": {
+      "name": "Send personal assistant briefing",
+      "description": "Sends weather + clothing tip, today's calendar events, open reminders/todos, quiet-hours queue, and clickable RSS news (with optional TTS)."
     }
   }
 }

@@ -260,7 +260,15 @@ class TestAdlosSendMessage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(DOMAIN, "adlos")
         self.assertEqual(
             list(self.registered_services.keys()),
-            [("adlos", "send_message"), ("adlos", "send_news")],
+            [
+                ("adlos", "send_message"),
+                ("adlos", "send_news"),
+                ("adlos", "send_smart"),
+                ("adlos", "flush_queue"),
+                ("adlos", "add_reminder"),
+                ("adlos", "deliver_reminders"),
+                ("adlos", "send_briefing"),
+            ],
         )
 
     def test_is_audio_file_detection(self) -> None:

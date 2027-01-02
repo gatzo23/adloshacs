@@ -1,0 +1,93 @@
+blueprint:
+  name: "Adlos Assistent: Situations-Erinnerungen (Zuhause, Schreibtisch & Gehen)"
+  description: >
+    Liefert deine per Sprache oder Chat gespeicherten Situations-Erinnerungen exakt im richtigen
+    Moment aus: „Erinnere mich zu Hause an …“ bei Ankunft, „Erinnere mich am Schreibtisch an …“
+    bei Präsenz am Schreibtisch, und „Erinnere mich beim Gehen an …“ beim Verlassen des Hauses.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/context_reminders.yaml
+  input:
+    person_entity:
+      name: Personen-Entität (für Ankunft zu Hause & Verlassen)
+      selector:
+        entity:
+          domain: person
+    desk_sensors:
+      name: Schreibtisch-Präsenzsensor(en) (optional)
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    evening_time:
+      name: Uhrzeit für Abend-Erinnerungen (optional)
+      default: "19:30:00"
+      selector:
+        time: {}
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: queued
+
+trigger:
+  - trigger: state
+    id: arrived_home
+    entity_id: !input person_entity
+    to: "home"
+  - trigger: state
+    id: left_home
+    entity_id: !input person_entity
+    from: "home"
+  - trigger: state
+    id: at_desk
+    entity_id: !input desk_sensors
+    to: "on"
+  - trigger: time
+    id: evening
+    at: !input evening_time
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: arrived_home
+        sequence:
+          - action: adlos.deliver_reminders
+            data:
+              context: home
+              target: !input target
+              read_aloud: true
+              clear_after_delivery: true
+      - conditions:
+          - condition: trigger
+            id: at_desk
+        sequence:
+          - action: adlos.deliver_reminders
+            data:
+              context: desk
+              target: !input target
+              read_aloud: true
+              clear_after_delivery: true
+      - conditions:
+          - condition: trigger
+            id: left_home
+        sequence:
+          - action: adlos.deliver_reminders
+            data:
+              context: leaving
+              target: !input target
+              read_aloud: false
+              clear_after_delivery: true
+      - conditions:
+          - condition: trigger
+            id: evening
+        sequence:
+          - action: adlos.deliver_reminders
+            data:
+              context: evening
+              target: !input target
+              read_aloud: true
+              clear_after_delivery: true

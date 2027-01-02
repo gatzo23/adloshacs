@@ -20,6 +20,8 @@ from .const import (
     DEFAULT_SERVER_URL,
     DEFAULT_BOT_NAME,
     DEFAULT_NEWS_CATEGORIES,
+    DEFAULT_QUIET_START,
+    DEFAULT_QUIET_END,
     NEWS_CATEGORIES,
     CONF_SERVER_URL,
     CONF_BOT_NAME,
@@ -29,6 +31,14 @@ from .const import (
     CONF_TARGET_CONTACTS,
     CONF_NEWS_CATEGORIES,
     CONF_NEWS_CUSTOM_FEEDS,
+    CONF_ASSISTANT_PERSON,
+    CONF_ASSISTANT_DESK_SENSOR,
+    CONF_ASSISTANT_WEATHER,
+    CONF_ASSISTANT_CALENDAR,
+    CONF_ASSISTANT_TODO,
+    CONF_ASSISTANT_STATUS_CAMERA,
+    CONF_ASSISTANT_QUIET_START,
+    CONF_ASSISTANT_QUIET_END,
     CONF_URL,
 )
 from .pocketbase_listener import get_clean_base_url
@@ -196,6 +206,21 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             new_options[CONF_NEWS_CUSTOM_FEEDS] = (
                 user_input.get(CONF_NEWS_CUSTOM_FEEDS) or ""
             ).strip()
+            for opt_key in (
+                CONF_ASSISTANT_PERSON,
+                CONF_ASSISTANT_DESK_SENSOR,
+                CONF_ASSISTANT_WEATHER,
+                CONF_ASSISTANT_CALENDAR,
+                CONF_ASSISTANT_TODO,
+                CONF_ASSISTANT_STATUS_CAMERA,
+            ):
+                new_options[opt_key] = (user_input.get(opt_key) or "").strip()
+            new_options[CONF_ASSISTANT_QUIET_START] = (
+                user_input.get(CONF_ASSISTANT_QUIET_START) or DEFAULT_QUIET_START
+            ).strip()
+            new_options[CONF_ASSISTANT_QUIET_END] = (
+                user_input.get(CONF_ASSISTANT_QUIET_END) or DEFAULT_QUIET_END
+            ).strip()
 
             new_data = dict(self.config_entry.data)
             data_changed = False
@@ -277,11 +302,24 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
         default_news_custom_feeds = self.config_entry.options.get(
             CONF_NEWS_CUSTOM_FEEDS, ""
         )
+        default_person = self.config_entry.options.get(CONF_ASSISTANT_PERSON, "")
+        default_desk = self.config_entry.options.get(CONF_ASSISTANT_DESK_SENSOR, "")
+        default_weather = self.config_entry.options.get(CONF_ASSISTANT_WEATHER, "")
+        default_calendar = self.config_entry.options.get(CONF_ASSISTANT_CALENDAR, "")
+        default_todo = self.config_entry.options.get(CONF_ASSISTANT_TODO, "")
+        default_cam = self.config_entry.options.get(CONF_ASSISTANT_STATUS_CAMERA, "")
+        default_quiet_start = self.config_entry.options.get(CONF_ASSISTANT_QUIET_START, DEFAULT_QUIET_START)
+        default_quiet_end = self.config_entry.options.get(CONF_ASSISTANT_QUIET_END, DEFAULT_QUIET_END)
 
         category_options = [
             selector.SelectOptionDict(value=key, label=meta["label"])
             for key, meta in NEWS_CATEGORIES.items()
         ]
+
+        def _opt_entity(key: str, current_val: str):
+            if current_val:
+                return vol.Optional(key, description={"suggested_value": current_val})
+            return vol.Optional(key)
 
         options_schema = vol.Schema({
             vol.Required(CONF_SERVER_URL, default=server_url): str,
@@ -302,6 +340,32 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             ): selector.TextSelector(
                 selector.TextSelectorConfig(multiline=True)
             ),
+            _opt_entity(CONF_ASSISTANT_PERSON, default_person): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="person")
+            ),
+            _opt_entity(CONF_ASSISTANT_DESK_SENSOR, default_desk): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="binary_sensor")
+            ),
+            _opt_entity(CONF_ASSISTANT_WEATHER, default_weather): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="weather")
+            ),
+            _opt_entity(CONF_ASSISTANT_CALENDAR, default_calendar): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="calendar")
+            ),
+            _opt_entity(CONF_ASSISTANT_TODO, default_todo): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="todo")
+            ),
+            _opt_entity(CONF_ASSISTANT_STATUS_CAMERA, default_cam): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="camera")
+            ),
+            vol.Optional(
+                CONF_ASSISTANT_QUIET_START,
+                default=default_quiet_start,
+            ): str,
+            vol.Optional(
+                CONF_ASSISTANT_QUIET_END,
+                default=default_quiet_end,
+            ): str,
             vol.Optional("clear_paired_users", default=False): bool,
         })
 

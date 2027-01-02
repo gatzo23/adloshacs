@@ -1,0 +1,99 @@
+blueprint:
+  name: "Adlos Assistent: Abfahrts- & Tür-Check"
+  description: >
+    Warnt dich 20 Minuten vor einem Kalendertermin ODER beim Öffnen der Haustür, wenn noch
+    Fenster/Türen offen sind oder Regen/Kälte angesagt ist – und erinnert zusätzlich an deine
+    „beim Gehen“-Erinnerungen.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/departure_door_check.yaml
+  input:
+    calendar_entity:
+      name: Kalender-Entität (löst 20 Min. vor Terminbeginn aus)
+      selector:
+        entity:
+          domain: calendar
+    front_door_sensors:
+      name: Haustür-Sensor(en) (optional, löst beim Öffnen aus)
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    weather_entity:
+      name: Wetter-Entität (für Regen-/Kälte-Hinweis, optional)
+      default: ""
+      selector:
+        entity:
+          domain: weather
+    person_entity:
+      name: Personen-Entität (optional, nur prüfen wenn zu Hause)
+      default: ""
+      selector:
+        entity:
+          domain: person
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+
+variables:
+  weather_ent: !input weather_entity
+  person_ent: !input person_entity
+  is_calendar: "{{ trigger.id == 'calendar_soon' }}"
+  event_summary: "{{ trigger.calendar_event.summary if is_calendar and trigger.calendar_event is defined else '' }}"
+  open_windows: >-
+    {{ states.binary_sensor
+      | selectattr('attributes.device_class', 'defined')
+      | selectattr('attributes.device_class', 'in', ['window', 'garage_door'])
+      | selectattr('state', 'eq', 'on')
+      | map(attribute='name') | list }}
+  weather_state: "{{ states(weather_ent) | lower if weather_ent else '' }}"
+  needs_umbrella: "{{ 'rain' in weather_state or 'pouring' in weather_state or 'hail' in weather_state or 'snow' in weather_state }}"
+
+trigger:
+  - trigger: calendar
+    id: calendar_soon
+    entity_id: !input calendar_entity
+    event: start
+    offset: "-00:20:00"
+  - trigger: state
+    id: front_door
+    entity_id: !input front_door_sensors
+    to: "on"
+
+condition:
+  - condition: template
+    value_template: >-
+      {% if person_ent and states(person_ent) not in ['unknown', 'unavailable'] %}
+        {{ is_state(person_ent, 'home') }}
+      {% else %}
+        true
+      {% endif %}
+  - condition: template
+    value_template: "{{ is_calendar or (open_windows | count > 0) or needs_umbrella }}"
+
+action:
+  - action: adlos.send_smart
+    data:
+      title: "🚪 Abfahrts-Check"
+      priority: high
+      target: !input target
+      message: >-
+        {%- if is_calendar and event_summary -%}
+        📅 In 20 Minuten: {{ event_summary }}
+        {%- endif %}
+        {%- if open_windows | count > 0 %}
+        🪟 Noch offen: {{ open_windows | join(', ') }}
+        {%- endif %}
+        {%- if needs_umbrella %}
+        ☔ Wetter-Hinweis: Draußen ist {{ states(weather_ent) }} – Schirm/Jacke mitnehmen!
+        {%- endif %}
+  - action: adlos.deliver_reminders
+    data:
+      context: leaving
+      target: !input target
+      read_aloud: true
+      clear_after_delivery: true

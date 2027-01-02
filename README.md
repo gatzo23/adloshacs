@@ -11,7 +11,8 @@ Home Assistant verhält sich dabei für dich exakt wie ein normaler menschlicher
 - 💬 **Bidirektionaler Chat & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)**: Schreibe oder sprich Home Assistant im Adlos-Chat Befehle (*„Schalte das Wohnzimmerlicht aus“* oder *„Wie warm ist es draußen?“*). Sprachnachrichten werden über Home Assistant STT (z. B. Whisper) transkribiert, an Assist übergeben und per TTS als verschlüsselte Sprachantwort (oder Text-Fallback) zurückgesendet!
 - 🧹 **Ephemeral Relay**: Nachrichten und Handshake-Datensätze werden sofort nach Empfang gelöscht – keine dauerhafte Speicherung auf dem Relay-Server.
 - 🔒 **Ende-zu-Ende-Verschlüsselung**: Nachrichten und Medien werden vor der Übertragung lokal mit authentifiziertem **AES-256-GCM (v2)** verschlüsselt (inkl. Legacy-v1-Kompatibilität).
-- 🧩 **6 fertige Home-Assistant-Blueprints**: Direkt importierbar für Türklingel/Kamera, Rauch-/Wasseralarm mit `urgent: true` + TTS, Waschmaschine fertig, Einbruchsalarm, morgendliches Haus-Briefing und RSS-Nachrichten-Briefing (zeit- oder präsenzgesteuert inkl. Vorlese-Modus).
+- 🧠 **Persönlicher Kontext-Assistent (neu ab v3.4.0)**: Kontextbewusster Versand (`adlos.send_smart` mit Ruhezeit-Warteschlange), komplettes Schreibtisch-Briefing (`adlos.send_briefing` mit Wetter+Tipp, Kalender, To-Dos & RSS-News), Situations-Erinnerungen (*„Erinnere mich am Schreibtisch an…“*) und direkte Chat-/Sprach-Schnellbefehle (`news`, `briefing`, `status`, `erledigt`, `verpasst`).
+- 🧩 **10 fertige Home-Assistant-Blueprints**: Direkt importierbar für Türklingel/Kamera, Rauch-/Wasseralarm mit `urgent: true` + TTS, Waschmaschine fertig, Einbruchsalarm, morgendliches Haus-Briefing, RSS-News-Briefing, Schreibtisch-Start-Briefing, Situations-Erinnerungen, Abfahrts-/Tür-Check und Abend-/Müll-Wächter mit Chat-Quittierung.
 
 ---
 
@@ -136,6 +137,13 @@ data:
   autoplay: "{{ is_state('person.kai', 'home') }}"
 ```
 
+### 7. Persönlicher Kontext-Assistent (`adlos.send_smart`, `adlos.send_briefing`, Erinnerungen & Chat-Befehle)
+- **Kontextbewusster Versand (`adlos.send_smart`)**: Erkennt automatisch über deine konfigurierten Optionen (*Person*, *Schreibtisch-Sensor*, *Ruhezeit*), ob du unterwegs bist (stiller Text), zu Hause/am Schreibtisch (Text + TTS-Autoplay), in der Ruhezeit (in Warteschlange sammeln bis `adlos.flush_queue` / Morgen-Briefing) oder ob ein Notfall (`priority: urgent`) vorliegt.
+- **Komplettes Briefing (`adlos.send_briefing`)**: Kombiniert Wetter + Kleidungstipp, heutige Kalendertermine, offene To-Dos & Erinnerungen, Ruhezeit-Warteschlange und anklickbare RSS-News – inklusive natürlicher 20–30s Sprachansage.
+- **Direkte Chat- & Sprachbefehle im Adlos-Chat** (zusätzlich zu Home Assistant Assist):
+  - *„Erinnere mich am Schreibtisch an die Rechnung“* / *„Erinnere mich zu Hause an die Überweisung“* / *„Erinnere mich beim Gehen an den Müll“*
+  - *„Meine Erinnerungen“*, *„Briefing“* / *„Was steht heute an?“*, *„Hausstatus“*, *„News Technik“*, *„Was habe ich verpasst?“*, *„Erledigt“* (quittiert z. B. den Abend-/Müll-Wächter)
+
 ---
 
 ## 💬 Chatten & 🎙️ Voice-to-Assist (Walkie-Talkie fürs Haus)
@@ -148,7 +156,7 @@ Du kannst Home Assistant jederzeit im Adlos-Chat **Text- oder Sprachnachrichten*
 
 ## 🧩 Fertige Home-Assistant-Blueprints
 
-Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/tree/master/blueprints/automation/adlos) stehen 6 sofort nutzbare Blueprints bereit:
+Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/tree/master/blueprints/automation/adlos) stehen 10 sofort nutzbare Blueprints bereit:
 
 | Blueprint | Beschreibung |
 | --- | --- |
@@ -158,6 +166,10 @@ Im Ordner [`blueprints/automation/adlos/`](https://github.com/gatzo23/adloshacs/
 | [`away_intrusion_alert.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/away_intrusion_alert.yaml) | 🛡️ Abwesenheits- / Einbruchsalarm mit Snapshot & optionalem Urgent-TTS |
 | [`morning_home_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/morning_home_briefing.yaml) | ☀️ Morgendliches Haus-Briefing (Wetter, offene Fenster/Türen, schwache Batterien) |
 | [`news_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/news_briefing.yaml) | 🗞️ RSS-Nachrichten-Briefing (Zeitplan oder Schreibtisch-Präsenz, unterwegs Text, zu Hause optional TTS-Vorlesen) |
+| [`desk_start_briefing.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/desk_start_briefing.yaml) | 🧠 Schreibtisch-Start Briefing (Wetter+Tipp, Kalender, To-Dos, Nacht-Queue & RSS-News als Ansage) |
+| [`context_reminders.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/context_reminders.yaml) | 📌 Situations-Erinnerungen (bei Ankunft zu Hause, am Schreibtisch, beim Verlassen oder abends) |
+| [`departure_door_check.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/departure_door_check.yaml) | 🚪 Abfahrts- & Tür-Check (20 Min. vor Termin oder Haustür: offene Fenster, Regen-Warnung & Gehen-Erinnerungen) |
+| [`evening_trash_check.yaml`](https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/evening_trash_check.yaml) | 🌙 Abend- & Müll-Wächter mit Quittierung per Chat-Antwort „erledigt“ (`adlos_task_acknowledged`) |
 
 ---
 

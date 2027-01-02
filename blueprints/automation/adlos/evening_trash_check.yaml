@@ -1,0 +1,102 @@
+blueprint:
+  name: "Adlos Assistent: Abend- & Müll-Wächter (mit Chat-Quittierung)"
+  description: >
+    Prüft abends Müll-Sensoren, offene Fenster/Türen und eingeschaltete Lichter.
+    Antwortest du im Adlos-Chat einfach „erledigt“ (Text oder Sprache), hakt der Assistent
+    die Aufgabe ab – sonst erinnert er einmalig nach der gewählten Wartezeit erneut.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/evening_trash_check.yaml
+  input:
+    check_time:
+      name: Uhrzeit für den Abend-Check
+      default: "20:00:00"
+      selector:
+        time: {}
+    trash_sensor:
+      name: Müll-Sensor für morgen (optional, z. B. Waste Collection Schedule)
+      description: Wenn der Sensor einen Wert außer 'unknown'/'unavailable'/'none'/leer hat, wird er im Abend-Check gemeldet.
+      default: ""
+      selector:
+        entity: {}
+    followup_minutes:
+      name: Nachfass-Erinnerung nach X Minuten (falls nicht mit 'erledigt' quittiert)
+      default: 90
+      selector:
+        number:
+          min: 10
+          max: 240
+          unit_of_measurement: "min"
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: restart
+
+variables:
+  trash_ent: !input trash_sensor
+  trash_val: >-
+    {% if trash_ent and states(trash_ent) not in ['unknown', 'unavailable', 'none', 'None', ''] %}
+      {{ states(trash_ent) }}
+    {% else %}
+      
+    {% endif %}
+  open_entries: >-
+    {{ states.binary_sensor
+      | selectattr('attributes.device_class', 'defined')
+      | selectattr('attributes.device_class', 'in', ['window', 'door', 'garage_door'])
+      | selectattr('state', 'eq', 'on')
+      | map(attribute='name') | list }}
+  lights_on: >-
+    {{ states.light
+      | selectattr('state', 'eq', 'on')
+      | map(attribute='name') | list }}
+  has_findings: "{{ (trash_val | trim | length > 0) or (open_entries | count > 0) or (lights_on | count > 0) }}"
+
+trigger:
+  - trigger: time
+    at: !input check_time
+
+condition:
+  - condition: template
+    value_template: "{{ has_findings }}"
+
+action:
+  - action: adlos.send_smart
+    data:
+      title: "🌙 Abend-Check"
+      priority: normal
+      target: !input target
+      message: >-
+        {%- if trash_val | trim | length > 0 -%}
+        🗑️ Müll-Erinnerung: {{ trash_val | trim }}
+        {%- endif %}
+        {%- if open_entries | count > 0 %}
+        🪟 Offene Fenster/Türen ({{ open_entries | count }}): {{ open_entries | join(', ') }}
+        {%- endif %}
+        {%- if lights_on | count > 0 %}
+        💡 Noch eingeschaltete Lichter ({{ lights_on | count }}): {{ lights_on | join(', ') }}
+        {%- endif %}
+
+        Antworte einfach mit „erledigt“, sobald alles passt.
+  - wait_for_trigger:
+      - trigger: event
+        event_type: adlos_task_acknowledged
+    timeout:
+      minutes: !input followup_minutes
+    continue_on_timeout: true
+  - if:
+      - condition: template
+        value_template: "{{ wait.trigger is none }}"
+    then:
+      - action: adlos.send_smart
+        data:
+          title: "🔔 Erinnerung: Abend-Check"
+          priority: high
+          target: !input target
+          message: >-
+            Kurze Erinnerung zum Abend-Check:
+            {%- if trash_val | trim | length > 0 %} 🗑️ {{ trash_val | trim }}.{% endif %}
+            {%- if open_entries | count > 0 %} 🪟 Offen: {{ open_entries | join(', ') }}.{% endif %}
+            Antworte mit „erledigt“, um den Check abzuhaken.

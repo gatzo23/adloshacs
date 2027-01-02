@@ -13,6 +13,14 @@ CONF_TARGET_CONTACTS = "target_contacts"
 CONF_ENCRYPTION_KEY = "encryption_key"
 CONF_NEWS_CATEGORIES = "news_categories"
 CONF_NEWS_CUSTOM_FEEDS = "news_custom_feeds"
+CONF_ASSISTANT_PERSON = "assistant_person_entity"
+CONF_ASSISTANT_DESK_SENSOR = "assistant_desk_sensor"
+CONF_ASSISTANT_WEATHER = "assistant_weather_entity"
+CONF_ASSISTANT_CALENDAR = "assistant_calendar_entity"
+CONF_ASSISTANT_TODO = "assistant_todo_entity"
+CONF_ASSISTANT_STATUS_CAMERA = "assistant_status_camera"
+CONF_ASSISTANT_QUIET_START = "assistant_quiet_start"
+CONF_ASSISTANT_QUIET_END = "assistant_quiet_end"
 
 # Backwards compatibility constants
 CONF_URL = "url"
@@ -21,6 +29,17 @@ CONF_HA_URL = "ha_url"
 
 EVENT_ADLOS_MESSAGE_RECEIVED = "adlos_message_received"
 EVENT_ADLOS_HANDSHAKE_RECEIVED = "adlos_handshake_received"
+EVENT_ADLOS_TASK_ACKNOWLEDGED = "adlos_task_acknowledged"
+
+DEFAULT_QUIET_START = "22:30"
+DEFAULT_QUIET_END = "07:00"
+
+REMINDER_CONTEXTS = {
+    "home": "Zu Hause",
+    "desk": "Am Schreibtisch",
+    "leaving": "Beim Verlassen des Hauses",
+    "evening": "Am Abend",
+}
 
 DEFAULT_NEWS_CATEGORIES = ["deutschland", "welt", "technik"]
 

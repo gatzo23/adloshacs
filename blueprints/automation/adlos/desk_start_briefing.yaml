@@ -1,0 +1,190 @@
+blueprint:
+  name: "Adlos Assistent: Schreibtisch-Start Briefing (Wetter, Kalender, To-Dos & News)"
+  description: >
+    Dein persönlicher Sekretär am Schreibtisch: Sobald du an Werktagen an den Schreibtisch
+    kommst (oder zur gewählten Uhrzeit), liest Adlos dir in 20–30 Sekunden Wetter + Kleidungstipp,
+    heutige Kalendertermine, offene Aufgaben/Erinnerungen, gesammelte Nacht-Meldungen und die
+    neuesten RSS-Headlines vor – und schickt die klickbaren Links in den Chat.
+  domain: automation
+  source_url: https://github.com/gatzo23/adloshacs/blob/master/blueprints/automation/adlos/desk_start_briefing.yaml
+  input:
+    desk_sensors:
+      name: Schreibtisch-Präsenz- / Bewegungssensor(en)
+      description: Löst das Briefing aus, sobald du an deinen Schreibtisch kommst (optional leer lassen für reinen Zeitplan).
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    fallback_time:
+      name: Optionale feste Uhrzeit (Fallback)
+      default: "08:00:00"
+      selector:
+        time: {}
+    weekdays:
+      name: "Aktive Wochentage (Standard: Werktage Mo–Fr)"
+      default:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Montag
+              value: mon
+            - label: Dienstag
+              value: tue
+            - label: Mittwoch
+              value: wed
+            - label: Donnerstag
+              value: thu
+            - label: Freitag
+              value: fri
+            - label: Samstag
+              value: sat
+            - label: Sonntag
+              value: sun
+    time_window_start:
+      name: Früheste Uhrzeit
+      default: "06:30:00"
+      selector:
+        time: {}
+    time_window_end:
+      name: Späteste Uhrzeit
+      default: "12:00:00"
+      selector:
+        time: {}
+    person_entity:
+      name: Personen-Entität (Zuhause-Erkennung für TTS)
+      default: ""
+      selector:
+        entity:
+          domain: person
+    weather_entity:
+      name: Wetter-Entität (optional, sonst aus Adlos-Optionen)
+      default: ""
+      selector:
+        entity:
+          domain: weather
+    calendar_entity:
+      name: Kalender-Entität (optional, sonst aus Adlos-Optionen)
+      default: ""
+      selector:
+        entity:
+          domain: calendar
+    todo_entity:
+      name: To-Do-Liste (optional, sonst aus Adlos-Optionen)
+      default: ""
+      selector:
+        entity:
+          domain: todo
+    categories:
+      name: Nachrichtenkategorien
+      default:
+        - deutschland
+        - welt
+        - technik
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: "Top-Meldungen (Tagesschau)"
+              value: eilmeldungen
+            - label: "Deutschland (Inland)"
+              value: deutschland
+            - label: "Welt (Ausland)"
+              value: welt
+            - label: "Technik / IT (heise)"
+              value: technik
+            - label: "Wirtschaft"
+              value: wirtschaft
+            - label: "Wissenschaft"
+              value: wissenschaft
+            - label: "Sport (Sportschau)"
+              value: sport
+            - label: "Kultur"
+              value: kultur
+    max_news_items:
+      name: Max. Headlines pro Kategorie
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: slider
+    cooldown_hours:
+      name: Sperrzeit nach Auslösung (Stunden, Standard 16h = 1× pro Tag)
+      default: 16
+      selector:
+        number:
+          min: 1
+          max: 24
+          unit_of_measurement: "h"
+    user_name:
+      name: Begrüßungsname (z. B. Kai)
+      default: ""
+      selector:
+        text: {}
+    target:
+      name: Adlos Empfänger (optional, leer = alle gekoppelten Nutzer)
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+
+variables:
+  person_ent: !input person_entity
+  cooldown_h: !input cooldown_hours
+  is_home: >-
+    {% if person_ent and states(person_ent) not in ['unknown', 'unavailable'] %}
+      {{ is_state(person_ent, 'home') }}
+    {% else %}
+      true
+    {% endif %}
+
+trigger:
+  - trigger: state
+    id: desk
+    entity_id: !input desk_sensors
+    to: "on"
+  - trigger: time
+    id: schedule
+    at: !input fallback_time
+
+condition:
+  - condition: time
+    weekday: !input weekdays
+    after: !input time_window_start
+    before: !input time_window_end
+  - condition: template
+    value_template: >-
+      {% set last = state_attr(this.entity_id, 'last_triggered') %}
+      {% if last is none %}
+        true
+      {% else %}
+        {{ (now() - last).total_seconds() >= (cooldown_h | int(16) * 3600) }}
+      {% endif %}
+
+action:
+  - action: adlos.send_briefing
+    data:
+      target: !input target
+      user_name: !input user_name
+      weather_entity: !input weather_entity
+      calendar_entity: !input calendar_entity
+      todo_entity: !input todo_entity
+      categories: !input categories
+      max_items: !input max_news_items
+      only_new: true
+      include_news: true
+      include_calendar: true
+      include_weather: true
+      include_todos: true
+      include_queue: true
+      reminder_context: desk
+      read_aloud: "{{ is_home }}"
+      autoplay: "{{ is_home }}"

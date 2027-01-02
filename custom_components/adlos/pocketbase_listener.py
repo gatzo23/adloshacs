@@ -92,12 +92,14 @@ class PocketBaseListener:
         session: aiohttp.ClientSession,
         send_callback: Callable[[str, str, str | None], Any] | None = None,
         send_voice_callback: Callable[[str, str, str | None], Any] | None = None,
+        command_callback: Callable[..., Any] | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.session = session
         self.send_callback = send_callback
         self.send_voice_callback = send_voice_callback
+        self.command_callback = command_callback
 
         self._running = False
         self._sse_connected = False
@@ -893,6 +895,17 @@ class PocketBaseListener:
         """Sends user message to HA Conversation agent and returns answer (text or TTS voice) back to Adlos."""
         if not text:
             return
+
+        # Built-in personal assistant commands (reminders, news, briefing, status, ack)
+        if self.command_callback:
+            try:
+                handled = await self.command_callback(
+                    room, user_id, user_name, text, room_key, reply_as_voice
+                )
+                if handled:
+                    return
+            except Exception as cmd_err:
+                _LOGGER.warning("ADLOS_PB: Assistant command handler error: %s", cmd_err)
 
         try:
             from homeassistant.components import conversation

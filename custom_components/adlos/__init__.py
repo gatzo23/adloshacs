@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 import json
 import logging
 import mimetypes
@@ -33,9 +34,31 @@ from .const import (
     CONF_ENCRYPTION_KEY,
     CONF_NEWS_CATEGORIES,
     CONF_NEWS_CUSTOM_FEEDS,
+    CONF_ASSISTANT_PERSON,
+    CONF_ASSISTANT_DESK_SENSOR,
+    CONF_ASSISTANT_WEATHER,
+    CONF_ASSISTANT_CALENDAR,
+    CONF_ASSISTANT_TODO,
+    CONF_ASSISTANT_STATUS_CAMERA,
+    CONF_ASSISTANT_QUIET_START,
+    CONF_ASSISTANT_QUIET_END,
     CONF_TOKEN,
     CONF_URL,
     DEFAULT_NEWS_CATEGORIES,
+    DEFAULT_QUIET_START,
+    DEFAULT_QUIET_END,
+    EVENT_ADLOS_TASK_ACKNOWLEDGED,
+    REMINDER_CONTEXTS,
+)
+from .assistant import (
+    MAX_QUEUE_ITEMS,
+    MAX_REMINDERS,
+    evaluate_delivery_mode,
+    format_briefing_outputs,
+    format_reminders_list,
+    is_in_quiet_hours,
+    parse_assistant_chat_command,
+    weather_clothing_tip,
 )
 from .news import (
     async_collect_news,
@@ -878,6 +901,660 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.services.async_register(DOMAIN, "send_news", send_news, schema=send_news_schema)
 
+    # ------------------------------------------------------------------
+    # Personal Assistant Helpers (Context, Quiet Queue, Reminders, Briefing)
+    # ------------------------------------------------------------------
+
+    async def _async_load_assistant_state() -> tuple[dict[str, Any], Any]:
+        """Loads persistent assistant state (queue & reminders) with memory fallback."""
+        store = None
+        state = {
+            "queue": list(entry_data.get("assistant_queue", [])),
+            "reminders": list(entry_data.get("assistant_reminders", [])),
+        }
+        try:
+            from homeassistant.helpers.storage import Store
+            store = Store(hass, 1, f"{DOMAIN}_assistant_{entry.entry_id}")
+            loaded = await store.async_load()
+            if isinstance(loaded, dict):
+                state["queue"] = list(loaded.get("queue", []))
+                state["reminders"] = list(loaded.get("reminders", []))
+        except Exception as err:
+            _LOGGER.debug("ADLOS Assistant: Storage fallback to memory: %s", err)
+        return state, store
+
+    async def _async_save_assistant_state(state: dict[str, Any], store: Any) -> None:
+        """Persists assistant state."""
+        state["queue"] = list(state.get("queue", []))[-MAX_QUEUE_ITEMS:]
+        state["reminders"] = list(state.get("reminders", []))[-MAX_REMINDERS:]
+        entry_data["assistant_queue"] = state["queue"]
+        entry_data["assistant_reminders"] = state["reminders"]
+        if store is not None:
+            try:
+                await store.async_save(state)
+            except Exception as err:
+                _LOGGER.debug("ADLOS Assistant: Failed to save state: %s", err)
+
+    def _get_assistant_context(
+        *,
+        person_entity: str | None = None,
+        desk_sensor: str | None = None,
+        quiet_start: str | None = None,
+        quiet_end: str | None = None,
+    ) -> dict[str, bool]:
+        """Evaluates current user presence (home / desk) and quiet hours."""
+        p_ent = (person_entity or entry.options.get(CONF_ASSISTANT_PERSON) or "").strip()
+        d_ent = (desk_sensor or entry.options.get(CONF_ASSISTANT_DESK_SENSOR) or "").strip()
+        q_start = quiet_start if quiet_start is not None else entry.options.get(CONF_ASSISTANT_QUIET_START, DEFAULT_QUIET_START)
+        q_end = quiet_end if quiet_end is not None else entry.options.get(CONF_ASSISTANT_QUIET_END, DEFAULT_QUIET_END)
+
+        is_home = True
+        if p_ent:
+            st = hass.states.get(p_ent)
+            if st is not None and getattr(st, "state", None) not in ("unknown", "unavailable"):
+                is_home = str(st.state).lower() == "home"
+
+        at_desk = False
+        if d_ent:
+            st = hass.states.get(d_ent)
+            if st is not None and getattr(st, "state", None) not in ("unknown", "unavailable"):
+                at_desk = str(st.state).lower() in ("on", "home", "true", "detected")
+
+        quiet_hours = is_in_quiet_hours(datetime.now(), q_start, q_end)
+        return {
+            "is_home": is_home,
+            "at_desk": at_desk,
+            "quiet_hours": quiet_hours,
+        }
+
+    def _collect_weather_info(weather_entity: str | None) -> tuple[str | None, str | None]:
+        """Reads weather state & temperature and returns (summary, clothing_tip)."""
+        w_ent = (weather_entity or entry.options.get(CONF_ASSISTANT_WEATHER) or "").strip()
+        if not w_ent:
+            return None, None
+        st = hass.states.get(w_ent)
+        if st is None or getattr(st, "state", None) in ("unknown", "unavailable"):
+            return None, None
+        attrs = getattr(st, "attributes", {}) or {}
+        temp = attrs.get("temperature")
+        unit = attrs.get("temperature_unit") or "°C"
+        try:
+            temp_float = float(temp) if temp is not None else None
+        except (TypeError, ValueError):
+            temp_float = None
+        summary = f"{st.state}" + (f" ({temp} {unit})" if temp is not None else "")
+        tip = weather_clothing_tip(str(st.state), temp_float)
+        return summary, tip
+
+    async def _async_collect_calendar_events(calendar_entity: str | None) -> list[dict[str, str]] | None:
+        """Fetches today's events from a Home Assistant calendar entity."""
+        c_ent = (calendar_entity or entry.options.get(CONF_ASSISTANT_CALENDAR) or "").strip()
+        if not c_ent:
+            return None
+        now_dt = datetime.now()
+        end_dt = now_dt.replace(hour=23, minute=59, second=59, microsecond=0)
+        try:
+            resp = await hass.services.async_call(
+                "calendar",
+                "get_events",
+                {
+                    "entity_id": c_ent,
+                    "start_date_time": now_dt.isoformat(timespec="seconds"),
+                    "end_date_time": end_dt.isoformat(timespec="seconds"),
+                },
+                blocking=True,
+                return_response=True,
+            )
+            events_raw = []
+            if isinstance(resp, dict):
+                bucket = resp.get(c_ent)
+                if isinstance(bucket, dict) and isinstance(bucket.get("events"), list):
+                    events_raw = bucket["events"]
+            parsed: list[dict[str, str]] = []
+            for ev in events_raw:
+                summary = str(ev.get("summary") or "").strip()
+                start_val = str(ev.get("start") or "").strip()
+                start_lbl = ""
+                if "T" in start_val:
+                    time_part = start_val.split("T", 1)[1]
+                    start_lbl = time_part[:5]
+                elif start_val:
+                    start_lbl = "Ganztägig"
+                if summary:
+                    parsed.append({"start_label": start_lbl, "summary": summary})
+            return parsed
+        except Exception as err:
+            _LOGGER.debug("ADLOS Assistant: Could not fetch calendar events for %s: %s", c_ent, err)
+            return None
+
+    async def _async_collect_todo_items(todo_entity: str | None) -> list[str]:
+        """Fetches open items from a Home Assistant todo entity."""
+        t_ent = (todo_entity or entry.options.get(CONF_ASSISTANT_TODO) or "").strip()
+        if not t_ent:
+            return []
+        try:
+            resp = await hass.services.async_call(
+                "todo",
+                "get_items",
+                {"entity_id": t_ent, "status": ["needs_action"]},
+                blocking=True,
+                return_response=True,
+            )
+            items_raw = []
+            if isinstance(resp, dict):
+                bucket = resp.get(t_ent)
+                if isinstance(bucket, dict) and isinstance(bucket.get("items"), list):
+                    items_raw = bucket["items"]
+            return [str(i.get("summary") or "").strip() for i in items_raw if str(i.get("summary") or "").strip()]
+        except Exception as err:
+            _LOGGER.debug("ADLOS Assistant: Could not fetch todo items for %s: %s", t_ent, err)
+            return []
+
+    def _build_house_status_text() -> str:
+        """Builds a compact live house status summary (windows/doors, lights, weather)."""
+        open_entries: list[str] = []
+        lights_on: list[str] = []
+        try:
+            all_states = hass.states.async_all()
+        except Exception:
+            all_states = []
+
+        for st in all_states:
+            ent_id = getattr(st, "entity_id", "")
+            state_val = str(getattr(st, "state", "")).lower()
+            attrs = getattr(st, "attributes", {}) or {}
+            name = str(attrs.get("friendly_name") or ent_id)
+            if ent_id.startswith("binary_sensor.") and attrs.get("device_class") in (
+                "window",
+                "door",
+                "garage_door",
+            ):
+                if state_val == "on":
+                    open_entries.append(name)
+            elif ent_id.startswith("light.") and state_val == "on":
+                lights_on.append(name)
+
+        weather_sum, weather_tip = _collect_weather_info(None)
+        lines = ["🏠 Haus-Status"]
+        if weather_sum:
+            lines.append(f"🌤️ Wetter: {weather_sum}")
+            if weather_tip:
+                lines.append(f"💡 {weather_tip}")
+        lines.append(
+            f"🪟 Offene Fenster/Türen ({len(open_entries)}): "
+            + (", ".join(open_entries) if open_entries else "Alle geschlossen ✅")
+        )
+        lines.append(
+            f"💡 Eingeschaltete Lichter ({len(lights_on)}): "
+            + (", ".join(lights_on[:10]) if lights_on else "Alle aus ✅")
+        )
+        return "\n".join(lines)
+
+    async def send_smart(call: ServiceCall) -> None:
+        """Context-aware notification delivery (quiet-hours queue, away text, home/desk TTS, urgent override)."""
+        message = str(call.data.get("message") or "").strip()
+        if not message:
+            return
+        title = str(call.data.get("title") or "").strip() or None
+        priority = str(call.data.get("priority") or "normal").strip().lower()
+        target = call.data.get("target")
+        allow_tts = _to_bool(call.data.get("allow_tts", True))
+        spoken_text = str(call.data.get("spoken_text") or "").strip() or message
+        camera = call.data.get("camera")
+        tts_entity = call.data.get("tts_entity")
+        language = call.data.get("language")
+
+        ctx = _get_assistant_context(
+            person_entity=call.data.get("person_entity"),
+            desk_sensor=call.data.get("desk_sensor"),
+            quiet_start=call.data.get("quiet_start"),
+            quiet_end=call.data.get("quiet_end"),
+        )
+        decision = evaluate_delivery_mode(
+            priority=priority,
+            is_home=ctx["is_home"],
+            at_desk=ctx["at_desk"],
+            quiet_hours=ctx["quiet_hours"],
+            allow_tts=allow_tts,
+        )
+
+        if decision["action"] == "queue":
+            state, store = await _async_load_assistant_state()
+            state["queue"].append({
+                "title": title or "",
+                "message": message,
+                "target": target or "",
+                "priority": priority,
+                "timestamp": datetime.now().isoformat(timespec="minutes"),
+            })
+            await _async_save_assistant_state(state, store)
+            _LOGGER.info("ADLOS Smart: Queued message during quiet hours (queue size=%d)", len(state["queue"]))
+            return
+
+        payload: dict[str, Any] = {"message": message}
+        if title:
+            payload["title"] = title
+        if target:
+            payload["target"] = target
+        if camera:
+            payload["camera"] = camera
+        if decision["read_aloud"]:
+            payload["audio"] = spoken_text
+            payload["autoplay"] = decision["autoplay"]
+            payload["urgent"] = decision["urgent"]
+            if tts_entity:
+                payload["tts_entity"] = tts_entity
+            if language:
+                payload["language"] = language
+
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+
+    async def flush_queue(call: ServiceCall) -> None:
+        """Delivers all queued quiet-hours messages as a single digest and clears the queue."""
+        target = call.data.get("target")
+        read_aloud = _to_bool(call.data.get("read_aloud", False))
+
+        state, store = await _async_load_assistant_state()
+        queued = list(state.get("queue", []))
+        if not queued:
+            _LOGGER.info("ADLOS Smart: Queue is empty; nothing to flush.")
+            return
+
+        lines = [f"🌙 Gesammelte Meldungen aus der Ruhezeit ({len(queued)}):"]
+        tts_items: list[str] = []
+        for item in queued:
+            q_title = str(item.get("title") or "").strip()
+            q_msg = str(item.get("message") or "").strip()
+            if q_title:
+                lines.append(f"• {q_title}: {q_msg}")
+                tts_items.append(f"{q_title}: {q_msg}")
+            elif q_msg:
+                lines.append(f"• {q_msg}")
+                tts_items.append(q_msg)
+
+        payload: dict[str, Any] = {"message": "\n".join(lines)}
+        if target:
+            payload["target"] = target
+        if read_aloud and tts_items:
+            payload["audio"] = "Hier sind deine gesammelten Meldungen aus der Ruhezeit. " + ". ".join(tts_items[:5])
+            payload["autoplay"] = True
+
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+        state["queue"] = []
+        await _async_save_assistant_state(state, store)
+
+    async def add_reminder(call: ServiceCall) -> None:
+        """Stores a context-triggered reminder (home, desk, leaving, evening) and mirrors to todo if configured."""
+        text = str(call.data.get("text") or "").strip()
+        if not text:
+            return
+        context = str(call.data.get("context") or "home").strip().lower()
+        if context not in REMINDER_CONTEXTS:
+            context = "home"
+        target = str(call.data.get("target") or "").strip()
+
+        state, store = await _async_load_assistant_state()
+        state["reminders"].append({
+            "id": f"rem_{int(time.time() * 1000)}",
+            "context": context,
+            "text": text,
+            "target": target,
+            "created_at": datetime.now().isoformat(timespec="minutes"),
+        })
+        await _async_save_assistant_state(state, store)
+
+        # Optionally mirror to configured HA todo entity
+        todo_ent = (call.data.get("todo_entity") or entry.options.get(CONF_ASSISTANT_TODO) or "").strip()
+        if todo_ent:
+            try:
+                await hass.services.async_call(
+                    "todo",
+                    "add_item",
+                    {"entity_id": todo_ent, "item": f"[{REMINDER_CONTEXTS[context]}] {text}"},
+                    blocking=False,
+                )
+            except Exception as err:
+                _LOGGER.debug("ADLOS Reminder: Could not mirror to %s: %s", todo_ent, err)
+
+    async def deliver_reminders(call: ServiceCall) -> None:
+        """Delivers all open reminders for a given context (home, desk, leaving, evening) and marks them done."""
+        context = str(call.data.get("context") or "home").strip().lower()
+        target = call.data.get("target")
+        read_aloud = _to_bool(call.data.get("read_aloud", True))
+        clear_after = _to_bool(call.data.get("clear_after_delivery", True))
+        tts_entity = call.data.get("tts_entity")
+        language = call.data.get("language")
+
+        state, store = await _async_load_assistant_state()
+        all_rems = list(state.get("reminders", []))
+        matching = [r for r in all_rems if str(r.get("context") or "home").lower() == context]
+        if not matching:
+            return
+
+        ctx_label = REMINDER_CONTEXTS.get(context, context)
+        lines = [f"📌 Erinnerungen ({ctx_label}):"]
+        spoken_items: list[str] = []
+        for r in matching:
+            txt = str(r.get("text") or "").strip()
+            if txt:
+                lines.append(f"• {txt}")
+                spoken_items.append(txt)
+
+        payload: dict[str, Any] = {"message": "\n".join(lines)}
+        if target:
+            payload["target"] = target
+        if read_aloud and spoken_items:
+            payload["audio"] = f"Du hast Erinnerungen für {ctx_label}: " + ". ".join(spoken_items) + "."
+            payload["autoplay"] = True
+            if tts_entity:
+                payload["tts_entity"] = tts_entity
+            if language:
+                payload["language"] = language
+
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+
+        if clear_after:
+            state["reminders"] = [r for r in all_rems if str(r.get("context") or "home").lower() != context]
+            await _async_save_assistant_state(state, store)
+
+    async def send_briefing(call: ServiceCall) -> None:
+        """Builds and sends a complete personal briefing (weather, calendar, todos/reminders, queue, RSS news)."""
+        target = call.data.get("target")
+        user_name = str(call.data.get("user_name") or (target if isinstance(target, str) else "") or "").strip() or None
+        title = call.data.get("title")
+        include_news = _to_bool(call.data.get("include_news", True))
+        include_calendar = _to_bool(call.data.get("include_calendar", True))
+        include_weather = _to_bool(call.data.get("include_weather", True))
+        include_todos = _to_bool(call.data.get("include_todos", True))
+        include_queue = _to_bool(call.data.get("include_queue", True))
+        reminder_context = str(call.data.get("reminder_context") or "desk").strip().lower()
+        link_format = str(call.data.get("link_format") or "markdown").strip().lower()
+        read_aloud_raw = call.data.get("read_aloud")
+        if read_aloud_raw is None:
+            ctx = _get_assistant_context()
+            read_aloud = ctx["is_home"] and not ctx["quiet_hours"]
+        else:
+            read_aloud = _to_bool(read_aloud_raw)
+        autoplay_raw = call.data.get("autoplay")
+        autoplay = read_aloud if autoplay_raw is None else _to_bool(autoplay_raw)
+        tts_entity = call.data.get("tts_entity")
+        language = call.data.get("language")
+
+        weather_sum, weather_tip = (None, None)
+        if include_weather:
+            weather_sum, weather_tip = _collect_weather_info(call.data.get("weather_entity"))
+
+        cal_events = None
+        if include_calendar:
+            cal_events = await _async_collect_calendar_events(call.data.get("calendar_entity"))
+
+        state, store = await _async_load_assistant_state()
+        open_reminders = [
+            r for r in state.get("reminders", [])
+            if str(r.get("context") or "home").lower() in (reminder_context, "home")
+        ]
+        todo_items: list[str] = []
+        if include_todos:
+            todo_items = await _async_collect_todo_items(call.data.get("todo_entity"))
+
+        queued_msgs = list(state.get("queue", [])) if include_queue else []
+
+        news_grouped = []
+        new_news_ids: list[str] = []
+        news_seen_list: list[str] = []
+        news_store = None
+        if include_news:
+            cats = normalize_categories(call.data.get("categories"))
+            custom_feeds = normalize_custom_feeds(call.data.get("custom_feeds"))
+            if not cats and not custom_feeds:
+                cats = normalize_categories(entry.options.get(CONF_NEWS_CATEGORIES, DEFAULT_NEWS_CATEGORIES))
+                custom_feeds = normalize_custom_feeds(entry.options.get(CONF_NEWS_CUSTOM_FEEDS, ""))
+            try:
+                max_items = max(1, min(int(call.data.get("max_items", 2)), 10))
+            except (TypeError, ValueError):
+                max_items = 2
+            only_new = _to_bool(call.data.get("only_new", True))
+            try:
+                from homeassistant.helpers.storage import Store
+                news_store = Store(hass, 1, f"{DOMAIN}_news_seen_{entry.entry_id}")
+                stored = await news_store.async_load()
+                if isinstance(stored, dict) and isinstance(stored.get("seen_ids"), list):
+                    news_seen_list = [str(x) for x in stored["seen_ids"]]
+            except Exception:
+                news_seen_list = list(entry_data.get("news_seen_ids", []))
+            news_grouped, new_news_ids = await async_collect_news(
+                session,
+                categories=cats,
+                custom_feeds=custom_feeds,
+                max_items=max_items,
+                only_new=only_new,
+                seen_ids=set(news_seen_list),
+            )
+
+        chat_text, tts_text = format_briefing_outputs(
+            user_name=user_name,
+            weather_summary=weather_sum,
+            weather_tip=weather_tip,
+            calendar_events=cal_events,
+            reminders=open_reminders,
+            todo_items=todo_items,
+            queued_messages=queued_msgs,
+            news_grouped=news_grouped,
+            link_format=link_format,
+            title=str(title).strip() if title else None,
+        )
+
+        payload: dict[str, Any] = {"message": chat_text}
+        if target:
+            payload["target"] = target
+        if read_aloud:
+            payload["audio"] = tts_text
+            payload["autoplay"] = autoplay
+            if tts_entity:
+                payload["tts_entity"] = tts_entity
+            if language:
+                payload["language"] = language
+
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+
+        # Clear delivered queue & reminders and persist news seen IDs
+        state_dirty = False
+        if include_queue and queued_msgs:
+            state["queue"] = []
+            state_dirty = True
+        if open_reminders and _to_bool(call.data.get("clear_delivered_reminders", True)):
+            delivered_ids = {r.get("id") for r in open_reminders}
+            state["reminders"] = [r for r in state.get("reminders", []) if r.get("id") not in delivered_ids]
+            state_dirty = True
+        if state_dirty:
+            await _async_save_assistant_state(state, store)
+
+        if new_news_ids:
+            updated_seen = update_seen_history(news_seen_list, new_news_ids)
+            entry_data["news_seen_ids"] = updated_seen
+            if news_store is not None:
+                try:
+                    await news_store.async_save({"seen_ids": updated_seen})
+                except Exception:
+                    pass
+
+    async def _async_handle_assistant_command(
+        room: str,
+        user_id: str,
+        user_name: str,
+        text: str,
+        room_key: str | None,
+        reply_as_voice: bool = False,
+    ) -> bool:
+        """Handles built-in personal assistant chat/voice commands before Assist fallback."""
+        cmd = parse_assistant_chat_command(text)
+        if not cmd:
+            return False
+
+        cmd_type = cmd["type"]
+        target_ref = user_name or user_id
+
+        async def _reply(reply_text: str) -> None:
+            if reply_as_voice and _async_send_voice_reply_to_room:
+                await _async_send_voice_reply_to_room(room, reply_text, room_key)
+            else:
+                await _async_send_text_to_room(room, reply_text, room_key)
+
+        if cmd_type == "acknowledge":
+            hass.bus.async_fire(
+                EVENT_ADLOS_TASK_ACKNOWLEDGED,
+                {
+                    "user_id": user_id,
+                    "user_name": user_name,
+                    "room": room,
+                    "text": text,
+                },
+            )
+            await _reply("Alles klar, ich habe es als erledigt abgehakt! ✅")
+            return True
+
+        if cmd_type == "add_reminder":
+            ctx_key = cmd["context"]
+            rem_text = cmd["text"]
+            await hass.services.async_call(
+                DOMAIN,
+                "add_reminder",
+                {"context": ctx_key, "text": rem_text, "target": target_ref},
+                blocking=True,
+            )
+            ctx_label = REMINDER_CONTEXTS.get(ctx_key, ctx_key)
+            await _reply(f"Gemerkte Erinnerung ({ctx_label}): „{rem_text}“ ✅")
+            return True
+
+        if cmd_type == "list_reminders":
+            state, _ = await _async_load_assistant_state()
+            await _reply(format_reminders_list(state.get("reminders", [])))
+            return True
+
+        if cmd_type == "flush_queue":
+            state, _ = await _async_load_assistant_state()
+            if not state.get("queue"):
+                await _reply("Du hast keine verpassten Meldungen in der Warteschlange. ✅")
+            else:
+                await hass.services.async_call(
+                    DOMAIN,
+                    "flush_queue",
+                    {"target": target_ref, "read_aloud": reply_as_voice},
+                    blocking=True,
+                )
+            return True
+
+        if cmd_type == "briefing":
+            await hass.services.async_call(
+                DOMAIN,
+                "send_briefing",
+                {
+                    "target": target_ref,
+                    "user_name": user_name,
+                    "read_aloud": reply_as_voice,
+                    "only_new": False,
+                },
+                blocking=True,
+            )
+            return True
+
+        if cmd_type == "house_status":
+            status_text = _build_house_status_text()
+            status_cam = (entry.options.get(CONF_ASSISTANT_STATUS_CAMERA) or "").strip()
+            if status_cam:
+                await hass.services.async_call(
+                    DOMAIN,
+                    "send_message",
+                    {"target": target_ref, "message": status_text, "camera": status_cam},
+                    blocking=True,
+                )
+            else:
+                await _reply(status_text)
+            return True
+
+        if cmd_type == "news":
+            cats = cmd.get("categories") or None
+            news_payload: dict[str, Any] = {
+                "target": target_ref,
+                "only_new": False,
+                "read_aloud": reply_as_voice,
+                "title": "🗞️ Aktuelle Nachrichten",
+            }
+            if cats:
+                news_payload["categories"] = cats
+            await hass.services.async_call(DOMAIN, "send_news", news_payload, blocking=True)
+            return True
+
+        return False
+
+    send_smart_schema = vol.Schema({
+        vol.Optional("message"): vol.Any(cv.string, None),
+        vol.Optional("title"): vol.Any(cv.string, None),
+        vol.Optional("priority"): vol.Any(cv.string, None),
+        vol.Optional("target"): vol.Any(cv.string, list, None),
+        vol.Optional("allow_tts"): vol.Any(bool, cv.string, None),
+        vol.Optional("spoken_text"): vol.Any(cv.string, None),
+        vol.Optional("camera"): vol.Any(cv.string, None),
+        vol.Optional("person_entity"): vol.Any(cv.string, None),
+        vol.Optional("desk_sensor"): vol.Any(cv.string, None),
+        vol.Optional("quiet_start"): vol.Any(cv.string, None),
+        vol.Optional("quiet_end"): vol.Any(cv.string, None),
+        vol.Optional("tts_entity"): vol.Any(cv.string, None),
+        vol.Optional("language"): vol.Any(cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    flush_queue_schema = vol.Schema({
+        vol.Optional("target"): vol.Any(cv.string, list, None),
+        vol.Optional("read_aloud"): vol.Any(bool, cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    add_reminder_schema = vol.Schema({
+        vol.Optional("text"): vol.Any(cv.string, None),
+        vol.Optional("context"): vol.Any(cv.string, None),
+        vol.Optional("target"): vol.Any(cv.string, None),
+        vol.Optional("todo_entity"): vol.Any(cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    deliver_reminders_schema = vol.Schema({
+        vol.Optional("context"): vol.Any(cv.string, None),
+        vol.Optional("target"): vol.Any(cv.string, list, None),
+        vol.Optional("read_aloud"): vol.Any(bool, cv.string, None),
+        vol.Optional("clear_after_delivery"): vol.Any(bool, cv.string, None),
+        vol.Optional("tts_entity"): vol.Any(cv.string, None),
+        vol.Optional("language"): vol.Any(cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    send_briefing_schema = vol.Schema({
+        vol.Optional("target"): vol.Any(cv.string, list, None),
+        vol.Optional("user_name"): vol.Any(cv.string, None),
+        vol.Optional("title"): vol.Any(cv.string, None),
+        vol.Optional("weather_entity"): vol.Any(cv.string, None),
+        vol.Optional("calendar_entity"): vol.Any(cv.string, None),
+        vol.Optional("todo_entity"): vol.Any(cv.string, None),
+        vol.Optional("categories"): vol.Any(list, cv.string, None),
+        vol.Optional("custom_feeds"): vol.Any(list, cv.string, None),
+        vol.Optional("max_items"): vol.Any(int, cv.string, None),
+        vol.Optional("only_new"): vol.Any(bool, cv.string, None),
+        vol.Optional("include_news"): vol.Any(bool, cv.string, None),
+        vol.Optional("include_calendar"): vol.Any(bool, cv.string, None),
+        vol.Optional("include_weather"): vol.Any(bool, cv.string, None),
+        vol.Optional("include_todos"): vol.Any(bool, cv.string, None),
+        vol.Optional("include_queue"): vol.Any(bool, cv.string, None),
+        vol.Optional("reminder_context"): vol.Any(cv.string, None),
+        vol.Optional("clear_delivered_reminders"): vol.Any(bool, cv.string, None),
+        vol.Optional("link_format"): vol.Any(cv.string, None),
+        vol.Optional("read_aloud"): vol.Any(bool, cv.string, None),
+        vol.Optional("autoplay"): vol.Any(bool, cv.string, None),
+        vol.Optional("tts_entity"): vol.Any(cv.string, None),
+        vol.Optional("language"): vol.Any(cv.string, None),
+    }, extra=vol.ALLOW_EXTRA)
+
+    hass.services.async_register(DOMAIN, "send_smart", send_smart, schema=send_smart_schema)
+    hass.services.async_register(DOMAIN, "flush_queue", flush_queue, schema=flush_queue_schema)
+    hass.services.async_register(DOMAIN, "add_reminder", add_reminder, schema=add_reminder_schema)
+    hass.services.async_register(DOMAIN, "deliver_reminders", deliver_reminders, schema=deliver_reminders_schema)
+    hass.services.async_register(DOMAIN, "send_briefing", send_briefing, schema=send_briefing_schema)
+
     async def _async_send_voice_reply_to_room(
         target_room: str,
         reply_text: str,
@@ -933,6 +1610,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         session=session,
         send_callback=_async_send_text_to_room,
         send_voice_callback=_async_send_voice_reply_to_room,
+        command_callback=_async_handle_assistant_command,
     )
     hass.data[DOMAIN][entry.entry_id]["listener"] = listener
     await listener.start()
@@ -992,9 +1670,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN].pop(entry.entry_id, None)
     if not hass.data[DOMAIN]:
-        if hass.services.has_service(DOMAIN, "send_message"):
-            hass.services.async_remove(DOMAIN, "send_message")
-        if hass.services.has_service(DOMAIN, "send_news"):
-            hass.services.async_remove(DOMAIN, "send_news")
+        for svc_name in (
+            "send_message",
+            "send_news",
+            "send_smart",
+            "flush_queue",
+            "add_reminder",
+            "deliver_reminders",
+            "send_briefing",
+        ):
+            if hass.services.has_service(DOMAIN, svc_name):
+                hass.services.async_remove(DOMAIN, svc_name)
 
     return unload_ok

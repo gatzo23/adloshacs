@@ -210,3 +210,265 @@ send_news:
       default: "Hier sind deine aktuellen Nachrichten."
       selector:
         text: {}
+
+send_smart:
+  name: Send context-aware smart notification
+  description: Delivers a notification according to your context (away = silent text, home/desk = text + TTS autoplay, quiet hours = queued for later, urgent = immediate alarm TTS).
+  fields:
+    message:
+      name: Message
+      description: Main text of the notification.
+      required: true
+      example: "Die Waschmaschine ist fertig."
+      selector:
+        text:
+          multiline: true
+    title:
+      name: Title
+      description: Optional title.
+      required: false
+      selector:
+        text: {}
+    priority:
+      name: Priority
+      description: "'low' or 'normal' respects quiet hours (queues at night); 'high' sends immediately; 'urgent' overrides quiet hours with alarm TTS."
+      required: false
+      default: normal
+      selector:
+        select:
+          options:
+            - label: "Niedrig (leise, in Ruhezeit sammeln)"
+              value: low
+            - label: "Normal (kontextabhängig, in Ruhezeit sammeln)"
+              value: normal
+            - label: "Hoch (sofort senden, zu Hause vorlesen)"
+              value: high
+            - label: "Dringend / Notfall (Alarm-TTS, ignoriert Ruhezeit)"
+              value: urgent
+    target:
+      name: Recipient
+      description: Optional recipient name or contact ID.
+      required: false
+      selector:
+        text: {}
+    allow_tts:
+      name: Allow TTS Read-Aloud
+      description: Allow automatic spoken delivery when home/at desk outside quiet hours.
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    spoken_text:
+      name: Custom Spoken Text
+      description: Optional shorter spoken version for TTS (defaults to message).
+      required: false
+      selector:
+        text: {}
+    camera:
+      name: Camera Entity
+      description: Optional camera snapshot to attach.
+      required: false
+      selector:
+        entity:
+          domain: camera
+
+flush_queue:
+  name: Deliver queued quiet-hours notifications
+  description: Sends all notifications collected during quiet hours as one compact digest and clears the queue.
+  fields:
+    target:
+      name: Recipient
+      required: false
+      selector:
+        text: {}
+    read_aloud:
+      name: Read Aloud (TTS)
+      required: false
+      default: false
+      selector:
+        boolean: {}
+
+add_reminder:
+  name: Add context-triggered reminder
+  description: Saves a reminder that triggers automatically when you arrive home, sit at your desk, leave the house, or in the evening.
+  fields:
+    text:
+      name: Reminder Text
+      required: true
+      example: "Überweisung erledigen"
+      selector:
+        text: {}
+    context:
+      name: Trigger Context
+      required: false
+      default: home
+      selector:
+        select:
+          options:
+            - label: "Zu Hause (bei Ankunft)"
+              value: home
+            - label: "Am Schreibtisch (bei Präsenz)"
+              value: desk
+            - label: "Beim Verlassen des Hauses"
+              value: leaving
+            - label: "Am Abend"
+              value: evening
+    target:
+      name: Recipient
+      required: false
+      selector:
+        text: {}
+
+deliver_reminders:
+  name: Deliver context reminders
+  description: Sends (and optionally reads aloud) all open reminders for a chosen context and marks them as delivered.
+  fields:
+    context:
+      name: Trigger Context
+      required: true
+      default: desk
+      selector:
+        select:
+          options:
+            - label: "Zu Hause"
+              value: home
+            - label: "Am Schreibtisch"
+              value: desk
+            - label: "Beim Verlassen des Hauses"
+              value: leaving
+            - label: "Am Abend"
+              value: evening
+    target:
+      name: Recipient
+      required: false
+      selector:
+        text: {}
+    read_aloud:
+      name: Read Aloud (TTS + Autoplay)
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    clear_after_delivery:
+      name: Clear Delivered Reminders
+      required: false
+      default: true
+      selector:
+        boolean: {}
+
+send_briefing:
+  name: Send personal assistant briefing
+  description: Sends a complete personal briefing (weather + clothing tip, today's calendar events, open reminders/todos, quiet-hours queue, and clickable RSS news) with optional TTS read-aloud.
+  fields:
+    target:
+      name: Recipient
+      required: false
+      example: "Kai"
+      selector:
+        text: {}
+    user_name:
+      name: Greeting Name
+      required: false
+      example: "Kai"
+      selector:
+        text: {}
+    title:
+      name: Custom Title
+      required: false
+      selector:
+        text: {}
+    weather_entity:
+      name: Weather Entity
+      required: false
+      selector:
+        entity:
+          domain: weather
+    calendar_entity:
+      name: Calendar Entity
+      required: false
+      selector:
+        entity:
+          domain: calendar
+    todo_entity:
+      name: To-Do Entity
+      required: false
+      selector:
+        entity:
+          domain: todo
+    categories:
+      name: News Categories
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: "Top-Meldungen (Tagesschau)"
+              value: eilmeldungen
+            - label: "Deutschland (Inland)"
+              value: deutschland
+            - label: "Welt (Ausland)"
+              value: welt
+            - label: "Technik / IT (heise)"
+              value: technik
+            - label: "Wirtschaft"
+              value: wirtschaft
+            - label: "Wissenschaft"
+              value: wissenschaft
+            - label: "Sport (Sportschau)"
+              value: sport
+            - label: "Kultur"
+              value: kultur
+    max_items:
+      name: Max News per Category
+      required: false
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+    only_new:
+      name: Only New Headlines
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    include_news:
+      name: Include RSS News
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    include_calendar:
+      name: Include Today's Calendar
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    include_weather:
+      name: Include Weather & Clothing Tip
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    include_todos:
+      name: Include Open To-Dos & Reminders
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    include_queue:
+      name: Include Quiet-Hours Queue
+      required: false
+      default: true
+      selector:
+        boolean: {}
+    read_aloud:
+      name: Read Briefing Aloud (TTS)
+      required: false
+      selector:
+        boolean: {}
+    autoplay:
+      name: Auto-play Spoken Briefing
+      required: false
+      selector:
+        boolean: {}

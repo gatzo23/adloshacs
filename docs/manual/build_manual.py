@@ -35,7 +35,7 @@ def _find_chrome() -> str:
     raise FileNotFoundError("Google Chrome / Chromium binary not found for PDF generation")
 
 
-VERSION = "v3.3.0"
+VERSION = "v3.4.0"
 DATE_STR = "Januar 2027"
 
 
@@ -534,9 +534,22 @@ data:
   read_aloud: "{{{{ is_state('person.kai', 'home') }}}}"
   autoplay: "{{{{ is_state('person.kai', 'home') }}}}"</code></pre>
 
-<h2>6.2 Die 6 fertigen Home-Assistant-Blueprints</h2>
+<h2>6.2 Persönlicher Kontext-Assistent &amp; Chat-Befehle (seit v3.4.0)</h2>
 <p>
-  Im Ordner <code>blueprints/automation/adlos/</code> liefert <code>adloshacs</code> sechs sofort einsatzbereite
+  Seit <strong>v3.4.0</strong> bringt <code>adloshacs</code> einen kompletten persönlichen Assistenten mit:
+  <strong><code>adlos.send_smart</code></strong> wählt automatisch anhand von Zuhause-/Schreibtisch-Status und Ruhezeit
+  den besten Kanal (unterwegs stiller Text, zu Hause/Schreibtisch TTS mit Autoplay, nachts Warteschlange via
+  <code>adlos.flush_queue</code>, bei <code>priority: urgent</code> sofort Alarm-TTS).
+  <strong><code>adlos.send_briefing</code></strong> vereint Wetter+Kleidungstipp, heutige Kalendertermine, offene To-Dos/Erinnerungen,
+  Ruhezeit-Warteschlange und anklickbare RSS-News in einer kompakten Ansage.
+  Direkt im Adlos-Chat (Text oder Sprache) versteht der Assistent u. a.:
+  <em>„Erinnere mich am Schreibtisch an …“</em>, <em>„Erinnere mich zu Hause an …“</em>, <em>„Erinnere mich beim Gehen an …“</em>,
+  <em>„Briefing“</em>, <em>„Hausstatus“</em>, <em>„News Technik“</em>, <em>„Was habe ich verpasst?“</em> und <em>„Erledigt“</em>.
+</p>
+
+<h2>6.3 Die 10 fertigen Home-Assistant-Blueprints</h2>
+<p>
+  Im Ordner <code>blueprints/automation/adlos/</code> liefert <code>adloshacs</code> zehn sofort einsatzbereite
   Automatisierungs-Vorlagen mit. Du importierst sie direkt über <strong>Einstellungen → Automatisierungen &amp; Szenen → Blueprints → Blueprint importieren</strong>
   mit der jeweiligen GitHub-URL:
 </p>
@@ -550,6 +563,10 @@ data:
     <tr><td><code>away_intrusion_alert.yaml</code></td><td><strong>🛡️ Abwesenheits- / Einbruchsalarm:</strong> Löst nur aus, wenn niemand zu Hause ist – schickt sofort Kamera-Snapshot, Rauminfo und optionalen Urgent-TTS-Alarm.</td></tr>
     <tr><td><code>morning_home_briefing.yaml</code></td><td><strong>☀️ Morgendliches Haus-Briefing:</strong> Sendet zur gewünschten Uhrzeit eine kompakte Tagesübersicht mit Wetter, offenen Fenstern/Türen und schwachen Batterie-Sensoren.</td></tr>
     <tr><td><code>news_briefing.yaml</code></td><td><strong>🗞️ RSS-Nachrichten-Briefing (Zeit oder Schreibtisch-Präsenz):</strong> Holt gewählte RSS-Kategorien und sendet anklickbare Überschriften – zeitgesteuert oder bei Präsenz an Werktagen, unterwegs nur als Text und zu Hause automatisch per TTS vorgelesen.</td></tr>
+    <tr><td><code>desk_start_briefing.yaml</code></td><td><strong>🧠 Schreibtisch-Start Briefing:</strong> Liest beim Hinsetzen an Werktagen Wetter+Kleidungstipp, heutige Termine, offene Aufgaben/Erinnerungen, Nacht-Meldungen und RSS-Headlines vor.</td></tr>
+    <tr><td><code>context_reminders.yaml</code></td><td><strong>📌 Situations-Erinnerungen:</strong> Liefert per Sprache/Chat gespeicherte Erinnerungen exakt bei Ankunft zu Hause, am Schreibtisch, beim Gehen oder abends aus.</td></tr>
+    <tr><td><code>departure_door_check.yaml</code></td><td><strong>🚪 Abfahrts- &amp; Tür-Check:</strong> Warnt 20 Min. vor Terminen oder beim Öffnen der Haustür vor offenen Fenstern, Regen/Kälte und erinnert an „beim Gehen“-Notizen.</td></tr>
+    <tr><td><code>evening_trash_check.yaml</code></td><td><strong>🌙 Abend- &amp; Müll-Wächter:</strong> Meldet abends Müllkalender, offene Fenster und Lichter – durch Antwort „erledigt“ im Adlos-Chat sofort quittierbar.</td></tr>
   </tbody>
 </table>
 
