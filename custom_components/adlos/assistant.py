@@ -301,6 +301,74 @@ _CATEGORY_SYNONYMS: dict[str, str] = {
 }
 
 
+_GENERIC_REMINDER_RE = re.compile(
+    r"^(?:bitte\s+)?erinnere\s+mich\s+(?:an\s+)?(.+)$",
+    re.IGNORECASE,
+)
+
+_WHATS_NEW_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"\bneuigkeiten\b", re.IGNORECASE),
+    re.compile(r"gibt\s*(?:es|'s|s)\s+(?:etwas\s+|was\s+)?neues\b", re.IGNORECASE),
+    re.compile(r"was\s+gibt\s*(?:es|'s|s)\s+(?:heute\s+)?neues\b", re.IGNORECASE),
+    re.compile(r"was\s+ist\s+(?:heute\s+)?neu\b", re.IGNORECASE),
+]
+
+_CANCEL_WORDS = {"abbrechen", "egal", "nichts", "stopp", "stop", "vergiss es", "cancel"}
+
+
+def _extract_categories_from_text(lower_text: str) -> list[str]:
+    tokens = re.findall(r"[a-zäöüß]+", lower_text)
+    cats: list[str] = []
+    for tok in tokens:
+        mapped = _CATEGORY_SYNONYMS.get(tok)
+        if mapped and mapped in NEWS_CATEGORIES and mapped not in cats:
+            cats.append(mapped)
+    return cats
+
+
+def parse_clarification_reply(pending: dict[str, Any], raw_text: str) -> dict[str, Any] | None:
+    """Resolves a short follow-up answer to a pending assistant clarification question."""
+    if not pending or not raw_text:
+        return None
+    cleaned = re.sub(r"[.!?]+$", "", raw_text.strip()).strip()
+    lower = cleaned.lower()
+    if not lower:
+        return None
+
+    if lower in _CANCEL_WORDS:
+        return {"type": "cancel"}
+
+    kind = pending.get("kind")
+
+    if kind == "whats_new":
+        if any(w in lower for w in ("beides", "alles", "briefing", "komplett", "sowohl")):
+            return {"type": "briefing"}
+        if any(w in lower for w in ("verpasst", "warteschlange", "queue")):
+            return {"type": "flush_queue"}
+        if any(w in lower for w in ("im haus", "haus", "hausstatus", "zuhause", "zu hause", "daheim")):
+            return {"type": "house_status"}
+        cats = _extract_categories_from_text(lower)
+        if cats or any(w in lower for w in ("nachricht", "news", "schlagzeil", "presse", "welt", "rss")):
+            return {"type": "news", "categories": cats}
+        return None
+
+    if kind == "reminder_context":
+        rem_text = str(pending.get("text") or "").strip()
+        if not rem_text:
+            return None
+        if any(w in lower for w in ("schreibtisch", "büro", "buero", "arbeit", "desk")):
+            return {"type": "add_reminder", "context": "desk", "text": rem_text}
+        if any(w in lower for w in ("zu hause", "zuhause", "daheim", "home", "ankunft")):
+            return {"type": "add_reminder", "context": "home", "text": rem_text}
+        if any(w in lower for w in ("gehen", "verlassen", "unterwegs", "abfahrt", "tür", "tuer")):
+            return {"type": "add_reminder", "context": "leaving", "text": rem_text}
+        if any(w in lower for w in ("abend", "abends", "später", "spaeter")):
+            return {"type": "add_reminder", "context": "evening", "text": rem_text}
+        return None
+
+    return None
+
+
 def parse_assistant_chat_command(raw_text: str) -> dict[str, Any] | None:
     """Parses built-in personal assistant commands from chat text or transcribed voice.
 
@@ -333,6 +401,16 @@ def parse_assistant_chat_command(raw_text: str) -> dict[str, Any] | None:
                     "context": ctx,
                     "text": reminder_text,
                 }
+
+    # 2b. Generic reminder without context ("Erinnere mich an die Rechnung") -> ask where/when!
+    m_gen = _GENERIC_REMINDER_RE.match(cleaned_no_punct)
+    if m_gen:
+        rem_text = m_gen.group(1).strip(" :-")
+        if rem_text:
+            return {
+                "type": "clarify_reminder_context",
+                "text": rem_text,
+            }
 
     # 3. List open reminders ("erinnerungen", "was sind meine erinnerungen")
     if lower in (
@@ -383,16 +461,21 @@ def parse_assistant_chat_command(raw_text: str) -> dict[str, Any] | None:
     # 7. News on demand ("news", "news technik", "schick mir technik nachrichten")
     if (
         lower in ("news", "nachrichten", "!news", "aktuelle nachrichten", "gib mir nachrichten", "schick mir nachrichten")
-        or lower.startswith(("news ", "nachrichten ", "!news ", "schick mir ", "gib mir ", "zeig mir "))
-        and any(w in lower for w in ("news", "nachrichten"))
+        or (
+            lower.startswith(("news ", "nachrichten ", "!news ", "schick mir ", "gib mir ", "zeig mir "))
+            and any(w in lower for w in ("news", "nachrichten"))
+        )
     ):
-        tokens = re.findall(r"[a-zäöüß]+", lower)
-        cats: list[str] = []
-        for tok in tokens:
-            mapped = _CATEGORY_SYNONYMS.get(tok)
-            if mapped and mapped in NEWS_CATEGORIES and mapped not in cats:
-                cats.append(mapped)
-        return {"type": "news", "categories": cats}
+        return {"type": "news", "categories": _extract_categories_from_text(lower)}
+
+    # 8. Ambiguous "What's new / Welche Neuigkeiten gibt es?" -> route directly if specific, else ask back!
+    if any(p.search(lower) for p in _WHATS_NEW_PATTERNS):
+        if any(w in lower for w in ("im haus", "zuhause", "zu hause", "daheim", "hausstatus")):
+            return {"type": "house_status"}
+        cats = _extract_categories_from_text(lower)
+        if cats:
+            return {"type": "news", "categories": cats}
+        return {"type": "clarify_whats_new"}
 
     return None
 

@@ -53,6 +53,7 @@ from custom_components.adlos.assistant import (  # noqa: E402
     format_reminders_list,
     is_in_quiet_hours,
     parse_assistant_chat_command,
+    parse_clarification_reply,
     weather_clothing_tip,
 )
 from custom_components.adlos.news import NewsItem  # noqa: E402
@@ -214,3 +215,41 @@ def test_desk_briefing_blueprint_supports_multiple_calendars():
     assert cal_input["selector"]["entity"]["domain"] == "calendar"
     assert cal_input["selector"]["entity"]["multiple"] is True
     assert cal_input["default"] == []
+
+
+def test_context_clarification_dialogs():
+    # Ambiguous "welche neuigkeiten gibt es" triggers clarification
+    assert parse_assistant_chat_command("welche neuigkeiten gibt es") == {"type": "clarify_whats_new"}
+    assert parse_assistant_chat_command("Was gibt es Neues?") == {"type": "clarify_whats_new"}
+
+    # Specific variants route immediately without needing a question back
+    assert parse_assistant_chat_command("Was gibt es Neues im Haus?") == {"type": "house_status"}
+    assert parse_assistant_chat_command("Welche Technik Neuigkeiten gibt es?") == {
+        "type": "news",
+        "categories": ["technik"],
+    }
+
+    # Follow-up answers resolve the pending clarification
+    pending_news = {"kind": "whats_new"}
+    assert parse_clarification_reply(pending_news, "Nachrichten") == {"type": "news", "categories": []}
+    assert parse_clarification_reply(pending_news, "Technik") == {"type": "news", "categories": ["technik"]}
+    assert parse_clarification_reply(pending_news, "im Haus") == {"type": "house_status"}
+    assert parse_clarification_reply(pending_news, "Beides") == {"type": "briefing"}
+    assert parse_clarification_reply(pending_news, "egal") == {"type": "cancel"}
+
+    # Generic reminder without context asks back, then resolves on reply
+    assert parse_assistant_chat_command("Erinnere mich an die Steuer") == {
+        "type": "clarify_reminder_context",
+        "text": "die Steuer",
+    }
+    pending_rem = {"kind": "reminder_context", "text": "die Steuer"}
+    assert parse_clarification_reply(pending_rem, "am Schreibtisch") == {
+        "type": "add_reminder",
+        "context": "desk",
+        "text": "die Steuer",
+    }
+    assert parse_clarification_reply(pending_rem, "zu Hause") == {
+        "type": "add_reminder",
+        "context": "home",
+        "text": "die Steuer",
+    }

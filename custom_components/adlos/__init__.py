@@ -58,6 +58,7 @@ from .assistant import (
     format_reminders_list,
     is_in_quiet_hours,
     parse_assistant_chat_command,
+    parse_clarification_reply,
     weather_clothing_tip,
 )
 from .news import (
@@ -1415,8 +1416,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         room_key: str | None,
         reply_as_voice: bool = False,
     ) -> bool:
-        """Handles built-in personal assistant chat/voice commands before Assist fallback."""
-        cmd = parse_assistant_chat_command(text)
+        """Handles built-in personal assistant chat/voice commands and multi-turn clarifications."""
+        pending_map: dict[str, dict[str, Any]] = entry_data.setdefault("pending_dialog", {})
+        pending = pending_map.get(room)
+        cmd: dict[str, Any] | None = None
+
+        # 1. Check if this message answers a recent clarification question (5-minute TTL)
+        if pending is not None:
+            if time.time() - float(pending.get("ts", 0)) <= 300:
+                cmd = parse_clarification_reply(pending, text)
+                if cmd is not None:
+                    pending_map.pop(room, None)
+            else:
+                pending_map.pop(room, None)
+
+        # 2. Otherwise parse as a fresh assistant command
+        if cmd is None:
+            cmd = parse_assistant_chat_command(text)
+            if cmd is not None:
+                pending_map.pop(room, None)
+
         if not cmd:
             return False
 
@@ -1428,6 +1447,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 await _async_send_voice_reply_to_room(room, reply_text, room_key)
             else:
                 await _async_send_text_to_room(room, reply_text, room_key)
+
+        if cmd_type == "cancel":
+            await _reply("Alles klar, abgebrochen. 👍")
+            return True
+
+        if cmd_type == "clarify_whats_new":
+            pending_map[room] = {"kind": "whats_new", "ts": time.time()}
+            await _reply(
+                "Meinst du aktuelle Nachrichten (z. B. Technik, Welt oder Deutschland), "
+                "Neuigkeiten im Haus (Hausstatus) oder beides als Briefing?"
+            )
+            return True
+
+        if cmd_type == "clarify_reminder_context":
+            rem_text = cmd["text"]
+            pending_map[room] = {
+                "kind": "reminder_context",
+                "text": rem_text,
+                "ts": time.time(),
+            }
+            await _reply(
+                f"Wann soll ich dich an „{rem_text}“ erinnern – zu Hause, am Schreibtisch, beim Gehen oder abends?"
+            )
+            return True
 
         if cmd_type == "acknowledge":
             hass.bus.async_fire(

@@ -35,7 +35,7 @@ def _find_chrome() -> str:
     raise FileNotFoundError("Google Chrome / Chromium binary not found for PDF generation")
 
 
-VERSION = "v3.5.0"
+VERSION = "v3.6.0"
 DATE_STR = "Januar 2027"
 
 
@@ -545,6 +545,9 @@ data:
   Direkt im Adlos-Chat (Text oder Sprache) versteht der Assistent u. a.:
   <em>„Erinnere mich am Schreibtisch an …“</em>, <em>„Erinnere mich zu Hause an …“</em>, <em>„Erinnere mich beim Gehen an …“</em>,
   <em>„Briefing“</em>, <em>„Hausstatus“</em>, <em>„News Technik“</em>, <em>„Was habe ich verpasst?“</em> und <em>„Erledigt“</em>.
+  Bei mehrdeutigen Fragen wie <em>„Welche Neuigkeiten gibt es?“</em> oder <em>„Erinnere mich an die Steuer“</em> fragt
+  Adlos seit <strong>v3.6.0</strong> kontextbasiert zurück (z. B. <em>„Nachrichten, im Haus oder beides?“</em>) und führt
+  deine kurze Folgeantwort direkt aus.
 </p>
 
 <h2>6.3 Die 10 fertigen Home-Assistant-Blueprints</h2>
