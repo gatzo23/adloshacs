@@ -35,7 +35,7 @@ def _find_chrome() -> str:
     raise FileNotFoundError("Google Chrome / Chromium binary not found for PDF generation")
 
 
-VERSION = "v3.4.0"
+VERSION = "v3.5.0"
 DATE_STR = "Januar 2027"
 
 

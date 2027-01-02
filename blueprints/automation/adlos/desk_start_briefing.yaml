@@ -70,11 +70,12 @@ blueprint:
         entity:
           domain: weather
     calendar_entity:
-      name: Kalender-Entität (optional, sonst aus Adlos-Optionen)
-      default: ""
+      name: Kalender-Entitäten (ein oder mehrere Kalender, optional)
+      default: []
       selector:
         entity:
           domain: calendar
+          multiple: true
     todo_entity:
       name: To-Do-Liste (optional, sonst aus Adlos-Optionen)
       default: ""

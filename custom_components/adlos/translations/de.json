@@ -34,7 +34,7 @@
           "assistant_person_entity": "Personen-Entität (Zuhause/Unterwegs-Kontext)",
           "assistant_desk_sensor": "Schreibtisch-Präsenzsensor (optional)",
           "assistant_weather_entity": "Wetter-Entität für Briefings & Tipps (optional)",
-          "assistant_calendar_entity": "Kalender-Entität für Tagesbriefing (optional)",
+          "assistant_calendar_entity": "Kalender-Entitäten für Tagesbriefing (mehrere wählbar, optional)",
           "assistant_todo_entity": "To-Do-Liste für Aufgaben & Erinnerungen (optional)",
           "assistant_status_camera": "Kamera für 'Hausstatus'-Abfrage (optional)",
           "assistant_quiet_start": "Ruhezeit Start (HH:MM, z. B. 22:30)",

@@ -199,3 +199,18 @@ def test_personal_assistant_blueprints_valid_yaml():
         assert parsed["blueprint"]["domain"] == "automation"
         assert expected_token in raw
         assert "github.com/gatzo23/adloshacs" in parsed["blueprint"]["source_url"]
+
+
+def test_desk_briefing_blueprint_supports_multiple_calendars():
+    bp_path = REPO_ROOT / "blueprints" / "automation" / "adlos" / "desk_start_briefing.yaml"
+    raw = bp_path.read_text(encoding="utf-8")
+
+    class _HABlueprintLoader(yaml.SafeLoader):
+        pass
+
+    _HABlueprintLoader.add_constructor("!input", lambda loader, node: f"!input:{loader.construct_scalar(node)}")
+    parsed = yaml.load(raw, Loader=_HABlueprintLoader)
+    cal_input = parsed["blueprint"]["input"]["calendar_entity"]
+    assert cal_input["selector"]["entity"]["domain"] == "calendar"
+    assert cal_input["selector"]["entity"]["multiple"] is True
+    assert cal_input["default"] == []

@@ -210,11 +210,17 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ASSISTANT_PERSON,
                 CONF_ASSISTANT_DESK_SENSOR,
                 CONF_ASSISTANT_WEATHER,
-                CONF_ASSISTANT_CALENDAR,
                 CONF_ASSISTANT_TODO,
                 CONF_ASSISTANT_STATUS_CAMERA,
             ):
                 new_options[opt_key] = (user_input.get(opt_key) or "").strip()
+            raw_cals = user_input.get(CONF_ASSISTANT_CALENDAR)
+            if isinstance(raw_cals, list):
+                new_options[CONF_ASSISTANT_CALENDAR] = [str(c).strip() for c in raw_cals if str(c).strip()]
+            elif isinstance(raw_cals, str) and raw_cals.strip():
+                new_options[CONF_ASSISTANT_CALENDAR] = [raw_cals.strip()]
+            else:
+                new_options[CONF_ASSISTANT_CALENDAR] = []
             new_options[CONF_ASSISTANT_QUIET_START] = (
                 user_input.get(CONF_ASSISTANT_QUIET_START) or DEFAULT_QUIET_START
             ).strip()
@@ -305,7 +311,13 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
         default_person = self.config_entry.options.get(CONF_ASSISTANT_PERSON, "")
         default_desk = self.config_entry.options.get(CONF_ASSISTANT_DESK_SENSOR, "")
         default_weather = self.config_entry.options.get(CONF_ASSISTANT_WEATHER, "")
-        default_calendar = self.config_entry.options.get(CONF_ASSISTANT_CALENDAR, "")
+        raw_default_cal = self.config_entry.options.get(CONF_ASSISTANT_CALENDAR, [])
+        if isinstance(raw_default_cal, str):
+            default_calendar = [raw_default_cal.strip()] if raw_default_cal.strip() else []
+        elif isinstance(raw_default_cal, list):
+            default_calendar = [str(c).strip() for c in raw_default_cal if str(c).strip()]
+        else:
+            default_calendar = []
         default_todo = self.config_entry.options.get(CONF_ASSISTANT_TODO, "")
         default_cam = self.config_entry.options.get(CONF_ASSISTANT_STATUS_CAMERA, "")
         default_quiet_start = self.config_entry.options.get(CONF_ASSISTANT_QUIET_START, DEFAULT_QUIET_START)
@@ -349,8 +361,11 @@ class ChadAppOptionsFlowHandler(config_entries.OptionsFlow):
             _opt_entity(CONF_ASSISTANT_WEATHER, default_weather): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="weather")
             ),
-            _opt_entity(CONF_ASSISTANT_CALENDAR, default_calendar): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="calendar")
+            vol.Optional(
+                CONF_ASSISTANT_CALENDAR,
+                default=default_calendar,
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="calendar", multiple=True)
             ),
             _opt_entity(CONF_ASSISTANT_TODO, default_todo): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="todo")

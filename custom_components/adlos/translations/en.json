@@ -34,7 +34,7 @@
           "assistant_person_entity": "Person Entity (Home/Away context)",
           "assistant_desk_sensor": "Desk Presence Sensor (optional)",
           "assistant_weather_entity": "Weather Entity for briefings & tips (optional)",
-          "assistant_calendar_entity": "Calendar Entity for daily briefing (optional)",
+          "assistant_calendar_entity": "Calendar Entities for daily briefing (multiple selectable, optional)",
           "assistant_todo_entity": "To-Do List for tasks & reminders (optional)",
           "assistant_status_camera": "Camera for 'House Status' command (optional)",
           "assistant_quiet_start": "Quiet Hours Start (HH:MM, e.g. 22:30)",

@@ -986,46 +986,74 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tip = weather_clothing_tip(str(st.state), temp_float)
         return summary, tip
 
-    async def _async_collect_calendar_events(calendar_entity: str | None) -> list[dict[str, str]] | None:
-        """Fetches today's events from a Home Assistant calendar entity."""
-        c_ent = (calendar_entity or entry.options.get(CONF_ASSISTANT_CALENDAR) or "").strip()
-        if not c_ent:
+    async def _async_collect_calendar_events(
+        calendar_entity: str | list[str] | None,
+    ) -> list[dict[str, str]] | None:
+        """Fetches and chronologically merges today's events from one or more HA calendar entities."""
+        raw_val = calendar_entity if calendar_entity else entry.options.get(CONF_ASSISTANT_CALENDAR)
+        if not raw_val:
             return None
+        if isinstance(raw_val, str):
+            cal_ids = [c.strip() for c in re.split(r"[,;\n]+", raw_val) if c.strip()]
+        elif isinstance(raw_val, (list, tuple, set)):
+            cal_ids = [str(c).strip() for c in raw_val if str(c).strip()]
+        else:
+            cal_ids = []
+        if not cal_ids:
+            return None
+
         now_dt = datetime.now()
         end_dt = now_dt.replace(hour=23, minute=59, second=59, microsecond=0)
-        try:
-            resp = await hass.services.async_call(
-                "calendar",
-                "get_events",
-                {
-                    "entity_id": c_ent,
-                    "start_date_time": now_dt.isoformat(timespec="seconds"),
-                    "end_date_time": end_dt.isoformat(timespec="seconds"),
-                },
-                blocking=True,
-                return_response=True,
-            )
-            events_raw = []
-            if isinstance(resp, dict):
-                bucket = resp.get(c_ent)
-                if isinstance(bucket, dict) and isinstance(bucket.get("events"), list):
-                    events_raw = bucket["events"]
-            parsed: list[dict[str, str]] = []
-            for ev in events_raw:
-                summary = str(ev.get("summary") or "").strip()
-                start_val = str(ev.get("start") or "").strip()
-                start_lbl = ""
-                if "T" in start_val:
-                    time_part = start_val.split("T", 1)[1]
-                    start_lbl = time_part[:5]
-                elif start_val:
-                    start_lbl = "Ganztägig"
-                if summary:
-                    parsed.append({"start_label": start_lbl, "summary": summary})
-            return parsed
-        except Exception as err:
-            _LOGGER.debug("ADLOS Assistant: Could not fetch calendar events for %s: %s", c_ent, err)
+        parsed: list[dict[str, str]] = []
+        seen_keys: set[tuple[str, str]] = set()
+        any_succeeded = False
+
+        for c_ent in cal_ids:
+            try:
+                resp = await hass.services.async_call(
+                    "calendar",
+                    "get_events",
+                    {
+                        "entity_id": c_ent,
+                        "start_date_time": now_dt.isoformat(timespec="seconds"),
+                        "end_date_time": end_dt.isoformat(timespec="seconds"),
+                    },
+                    blocking=True,
+                    return_response=True,
+                )
+                any_succeeded = True
+                events_raw = []
+                if isinstance(resp, dict):
+                    bucket = resp.get(c_ent)
+                    if isinstance(bucket, dict) and isinstance(bucket.get("events"), list):
+                        events_raw = bucket["events"]
+                for ev in events_raw:
+                    summary = str(ev.get("summary") or "").strip()
+                    start_val = str(ev.get("start") or "").strip()
+                    start_lbl = ""
+                    sort_key = "00:00"
+                    if "T" in start_val:
+                        time_part = start_val.split("T", 1)[1]
+                        start_lbl = time_part[:5]
+                        sort_key = start_lbl
+                    elif start_val:
+                        start_lbl = "Ganztägig"
+                        sort_key = "00:00"
+                    dedup_key = (start_lbl, summary.lower())
+                    if summary and dedup_key not in seen_keys:
+                        seen_keys.add(dedup_key)
+                        parsed.append({
+                            "start_label": start_lbl,
+                            "summary": summary,
+                            "_sort": sort_key,
+                        })
+            except Exception as err:
+                _LOGGER.debug("ADLOS Assistant: Could not fetch calendar events for %s: %s", c_ent, err)
+
+        if not any_succeeded:
             return None
+        parsed.sort(key=lambda item: (item["_sort"], item["summary"].lower()))
+        return [{"start_label": e["start_label"], "summary": e["summary"]} for e in parsed]
 
     async def _async_collect_todo_items(todo_entity: str | None) -> list[str]:
         """Fetches open items from a Home Assistant todo entity."""
@@ -1286,7 +1314,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         cal_events = None
         if include_calendar:
-            cal_events = await _async_collect_calendar_events(call.data.get("calendar_entity"))
+            cal_arg = call.data.get("calendar_entity") or call.data.get("calendar_entities")
+            cal_events = await _async_collect_calendar_events(cal_arg)
 
         state, store = await _async_load_assistant_state()
         open_reminders = [
@@ -1529,7 +1558,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("user_name"): vol.Any(cv.string, None),
         vol.Optional("title"): vol.Any(cv.string, None),
         vol.Optional("weather_entity"): vol.Any(cv.string, None),
-        vol.Optional("calendar_entity"): vol.Any(cv.string, None),
+        vol.Optional("calendar_entity"): vol.Any(list, cv.string, None),
+        vol.Optional("calendar_entities"): vol.Any(list, cv.string, None),
         vol.Optional("todo_entity"): vol.Any(cv.string, None),
         vol.Optional("categories"): vol.Any(list, cv.string, None),
         vol.Optional("custom_feeds"): vol.Any(list, cv.string, None),
